@@ -1,0 +1,28 @@
+.security-heading { display: flex; gap: var(--space-4); align-items: center; padding-bottom: var(--space-8); border-bottom: 1px solid var(--color-border); }
+.security-heading .account-intro { margin-bottom: 0; }
+.security-heading-icon { display: grid; place-items: center; width: 48px; height: 48px; border-radius: var(--radius-md); color: var(--color-brand); background: var(--color-brand-soft); flex-shrink: 0; }
+.security-notice:empty { display: none; }
+.security-notice:not(:empty) { display: flex; align-items: start; gap: var(--space-2); margin-top: var(--space-6); padding: var(--space-4); background: var(--color-success-surface); color: var(--color-success-text); border-radius: var(--radius-sm); font-size: var(--text-sm); line-height: 1.6; }
+.security-password { padding-top: var(--space-8); }
+.security-password-summary { display: flex; align-items: center; gap: var(--space-4); }
+.security-password-summary > div { flex: 1; }
+.security-password-summary h2 { margin: 0 0 var(--space-2); font-size: var(--text-lg); font-weight: 600; }
+.security-password-summary p, .security-form-intro, .security-tip p { margin: 0; color: var(--color-text-muted); font-size: var(--text-sm); line-height: 1.7; }
+.security-password-icon { color: var(--color-text-muted); }
+.security-password-summary button[hidden] { display: none; }
+.security-password-panel { margin-top: var(--space-6); padding-top: var(--space-6); border-top: 1px solid var(--color-border); }
+.security-password-form { max-width: 480px; }
+.security-form-intro { margin-bottom: var(--space-6); }
+.security-form-options { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: var(--space-4); margin: var(--space-6) 0; font-size: var(--text-xs); }
+.security-form-options .show-password { margin: 0; }
+.security-form-options a { color: var(--color-brand); text-decoration: underline; text-underline-offset: 3px; }
+.security-form-actions { display: flex; gap: var(--space-3); }
+.security-tip { display: flex; align-items: start; gap: var(--space-3); margin-top: var(--space-8); padding: var(--space-4); border-radius: var(--radius-sm); background: var(--color-background); color: var(--color-text-muted); }
+.security-tip a { color: var(--color-brand); text-decoration: underline; text-underline-offset: 3px; }
+@media (max-width: 767px) {
+  .security-heading { align-items: start; }
+  .security-password-summary { flex-wrap: wrap; align-items: start; }
+  .security-password-summary > div { flex-basis: calc(100% - 40px); }
+  .security-password-summary > .button { width: 100%; }
+  .security-form-actions { flex-direction: column; }
+}

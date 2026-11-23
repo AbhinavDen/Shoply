@@ -180,3 +180,43 @@ export async function saveProduct(product, existingId) {
 export async function getCartVariant(client, id) {
   return repository.findCartVariant(client, id);
 }
+
+export async function lockCheckoutVariants(client, variantIds) {
+  await repository.lockCheckoutVariants(client, variantIds);
+}
+
+// Caller owns the transaction and must hold the checkout locks for these variants.
+export async function reserveStock(client, items) {
+  const sortedItems = [...items].sort((a, b) => a.variantId.localeCompare(b.variantId));
+  for (const item of sortedItems) {
+    const updated = await repository.decrementStock(client, item.variantId, item.quantity);
+    if (updated === 0) {
+      throw httpError(409, 'Some items are no longer available in the requested quantity. Update your cart before continuing.', undefined, {
+        unavailableItems: [{ itemId: item.id, name: item.name }],
+      });
+    }
+  }
+}
+
+// Caller owns the transaction; restoration takes the same locks as checkout.
+export async function restoreStock(client, items) {
+  if (items.some((item) => !item.variantId)) {
+    throw httpError(409, 'Stock could not be restored because an ordered variant was deleted.');
+  }
+  const sortedItems = [...items].sort((a, b) => a.variantId.localeCompare(b.variantId));
+  if (sortedItems.length > 0) {
+    await repository.lockCheckoutVariants(client, sortedItems.map((item) => item.variantId));
+  }
+  for (const item of sortedItems) {
+    const updated = await repository.incrementStock(client, item.variantId, item.quantity);
+    if (updated === 0) {
+      throw httpError(409, 'Stock could not be restored because an inventory record is missing.');
+    }
+  }
+}
+
+export async function getOrderItemImages(variantIds) {
+  if (!variantIds.length) return [];
+  const rows = await repository.findOrderItemImages(variantIds);
+  return rows.map((row) => ({ variantId: row.variant_id, image: image(row) }));
+}

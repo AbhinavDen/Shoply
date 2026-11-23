@@ -21,3 +21,21 @@ export function validateRemoval(body) {
   if (!result.success) throw httpError(400, 'Send only a valid payment method token.');
   return result.data;
 }
+
+export function validateOrderId(value) {
+  const result = z.uuid().safeParse(value);
+  if (!result.success) throw httpError(400, 'Provide a valid order ID.');
+  return result.data.toLowerCase();
+}
+
+export function validateOrderPayment(body, key) {
+  const parsedKey = z.uuid().safeParse(key);
+  const result = z.object({
+    paymentMethodToken: z.string().min(1).max(255).regex(/^[a-zA-Z0-9_-]+$/).optional(),
+    paymentMethodNonce: z.string().min(1).max(1024).regex(/^[^\s\p{Cc}\p{Cf}]+$/u).optional(),
+  }).strict().refine((value) => Boolean(value.paymentMethodToken) !== Boolean(value.paymentMethodNonce)).safeParse(body);
+  if (!parsedKey.success || !result.success) {
+    throw httpError(400, 'Provide a UUID Idempotency-Key and exactly one saved-card token or single-use nonce.');
+  }
+  return { ...result.data, idempotencyKey: parsedKey.data.toLowerCase() };
+}

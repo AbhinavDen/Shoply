@@ -1,4 +1,4 @@
-import { lazy } from "react";
+import { lazy, Suspense } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 import { MainLayout } from "../components/layout/storefront/MainLayout";
 import { AdminLayout } from "../components/layout/admin/AdminLayout";
@@ -6,14 +6,19 @@ import { RequireAdmin, RequireAuth } from "../features/auth";
 import HomePage from "../pages/HomePage";
 import { AccountLayout } from "../features/account";
 import ProfilePage from "../pages/account/ProfilePage";
+import SecurityPage from '../pages/account/SecurityPage';
 import AddressesPage from "../pages/account/AddressesPage";
 import PaymentMethodsPage from "../pages/account/PaymentMethodsPage";
 import OrdersPage from "../pages/account/OrdersPage";
 import NotFoundPage from "../pages/NotFoundPage";
 
 const AuthPage = lazy(() => import("../pages/AuthPage"));
+const PasswordRecoveryPage = lazy(() => import('../pages/PasswordRecoveryPage'));
+const VerifyEmailPage = lazy(() => import('../pages/VerifyEmailPage'));
 const ProductsPage = lazy(() => import("../pages/ProductsPage"));
 const CartPage = lazy(() => import("../pages/CartPage"));
+const CheckoutPage = lazy(() => import('../pages/CheckoutPage'));
+const OrderSuccessPage = lazy(() => import('../pages/OrderSuccessPage'));
 const ProductDetailsPage = lazy(() => import("../pages/ProductDetailsPage"));
 const AdminDashboardPage = lazy(
   () => import("../pages/admin/AdminDashboardPage"),
@@ -28,6 +33,8 @@ const AdminProductEditorPage = lazy(
 export function AppRoutes({ loadingFallback }) {
   return (
     <Routes>
+      <Route path="/checkout" element={<RequireAuth><Suspense fallback={loadingFallback}><CheckoutPage /></Suspense></RequireAuth>} />
+      <Route path="/checkout/success/:orderId" element={<RequireAuth><Suspense fallback={loadingFallback}><OrderSuccessPage /></Suspense></RequireAuth>} />
       <Route
         path="/"
         element={<MainLayout loadingFallback={loadingFallback} />}
@@ -38,6 +45,9 @@ export function AppRoutes({ loadingFallback }) {
         <Route path="cart" element={<RequireAuth><CartPage /></RequireAuth>} />
         <Route path="login" element={<AuthPage mode="login" />} />
         <Route path="signup" element={<AuthPage mode="register" />} />
+        <Route path="forgot-password" element={<PasswordRecoveryPage mode="forgot" />} />
+        <Route path="reset-password" element={<PasswordRecoveryPage mode="reset" />} />
+        <Route path="verify-email" element={<VerifyEmailPage />} />
 
         <Route
           path="account"
@@ -49,6 +59,7 @@ export function AppRoutes({ loadingFallback }) {
         >
           <Route index element={<Navigate to="profile" replace />} />
           <Route path="profile" element={<ProfilePage />} />
+          <Route path="security" element={<SecurityPage />} />
           <Route path="addresses" element={<AddressesPage />} />
           <Route path="payment-methods" element={<PaymentMethodsPage />} />
           <Route path="orders" element={<OrdersPage />} />

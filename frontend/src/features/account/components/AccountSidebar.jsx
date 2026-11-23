@@ -4,6 +4,7 @@ import { useAuth } from '../../auth';
 
 const items = [
   { path: 'profile', label: 'Profile', icon: 'user' },
+  { path: 'security', label: 'Security', icon: 'shield' },
   { path: 'addresses', label: 'Addresses', icon: 'pin' },
   { path: 'payment-methods', label: 'Payment methods', icon: 'card' },
   { path: 'orders', label: 'Orders', icon: 'bag' },

@@ -1,3 +1,3 @@
-export function httpError(status, message, fields) {
-  return Object.assign(new Error(message), { status, fields });
+export function httpError(status, message, fields, details) {
+  return Object.assign(new Error(message), { status, fields, details });
 }

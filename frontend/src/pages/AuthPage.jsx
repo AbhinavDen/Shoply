@@ -64,6 +64,7 @@ export default function AuthPage({ mode }) {
             mode={mode}
             onSuccess={() => navigate(destination, { replace: true })}
           />
+          {!register && <p className="auth-switch"><Link to="/forgot-password">Forgot password?</Link></p>}
           <p className="auth-switch">
             {register ? 'Already have an account?' : 'New to Shoply?'}{' '}
             <Link to={switchLink}>

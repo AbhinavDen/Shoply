@@ -6,7 +6,7 @@ import { Input } from '../../../components/ui/Input';
 import { Icon } from '../../../components/ui/Icon';
 import { Modal } from '../../../components/ui/Modal';
 
-export function ProfileField({ name, label, value, onVerify }) {
+export function ProfileField({ name, label, value, verified = false, onVerify, verifyPending = false }) {
   const update = useUpdateProfile();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
@@ -21,6 +21,7 @@ export function ProfileField({ name, label, value, onVerify }) {
   const isEmail = name === 'email';
   const errorId = `${name}-error`;
   function close() {
+    if (update.isPending) return;
     setEditing(false);
   }
   async function save(event) {
@@ -33,9 +34,9 @@ export function ProfileField({ name, label, value, onVerify }) {
     }
     setError('');
     try {
-      await update.mutateAsync({ [name]: isEmail ? next : phone.number });
-      setNotice(`${label} saved.`);
-      close();
+      const result = await update.mutateAsync({ [name]: isEmail ? next : phone.number });
+      setNotice(isEmail && result.user.pendingEmail ? 'Email change pending. Verify the new address before it replaces your login email.' : `${label} saved.`);
+      setEditing(false);
     } catch (failure) {
       setError(failure.fields?.[name] || failure.message);
     }
@@ -45,8 +46,8 @@ export function ProfileField({ name, label, value, onVerify }) {
       <span className="profile-field-icon"><Icon name={isEmail ? 'mail' : 'phone'} /></span>
       <dl className="profile-field-details"><dt>{isEmail ? 'Email address' : label}</dt>
         <dd><span className={value ? 'profile-field-value' : 'profile-field-empty'}>{value || 'Not added'}</span>
-          {value && <span className="verification-badge"><span aria-hidden="true" />Unverified</span>}
-          {value && isEmail && <Button variant="text" className="profile-verify-link" onClick={onVerify}>Verify</Button>}
+          {value && <span className={`verification-badge${verified ? ' verification-badge-verified' : ''}`}><span aria-hidden="true" />{verified ? 'Verified' : 'Unverified'}</span>}
+          {value && isEmail && !verified && onVerify && <Button variant="text" className="profile-verify-link" loading={verifyPending} onClick={onVerify}>Verify</Button>}
         </dd>
       </dl>
       <Button ref={action} className="profile-field-action" aria-label={`${value ? 'Edit' : 'Add'} ${label.toLowerCase()}`} onClick={() => {

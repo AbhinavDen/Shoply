@@ -39,6 +39,11 @@
 .profile-verify-link:hover { color: var(--color-text); }
 .profile-contact-form { display: grid; gap: var(--space-4); max-width: 480px; margin-top: var(--space-6); }
 .profile-save-notice { color: var(--color-success-text); font-size: var(--text-sm); }
+.verification-badge-verified { color: var(--color-success-text); background: var(--color-success-surface); }
+.profile-pending-email { padding: var(--space-6); margin-bottom: var(--space-6); background: var(--color-background); border: 1px solid var(--color-border); border-radius: var(--radius-md); }
+.profile-pending-email p { margin: var(--space-3) 0; color: var(--color-text-muted); font-size: var(--text-sm); line-height: 1.7; overflow-wrap: anywhere; }
+.profile-pending-email strong { color: var(--color-text); }
+.profile-pending-email .account-actions { flex-wrap: wrap; }
 .profile-save-notice:empty { display: none; }
 .profile-save-notice:not(:empty) { margin-top: var(--space-4); }
 .profile-section-title { display: flex; align-items: center; gap: var(--space-2); }

@@ -17,16 +17,20 @@ beforeEach(() => {
     if (url === '/api/auth/me' && options.method === 'PATCH') {
       if (pendingSave) await pendingSave;
       if (rejectSave) return response({ message: 'This email is already in use.', fields: { email: 'This email is already in use.' } }, 409);
-      user = { ...user, ...JSON.parse(options.body) };
+      const input = JSON.parse(options.body);
+      user = { ...user, ...(input.phoneNumber && { phoneNumber: input.phoneNumber }), ...(input.email && { pendingEmail: input.email }) };
       return response({ user });
     }
     if (url === '/api/auth/me') return user ? response({ user }) : response({ message: 'Sign in' }, 401);
     if (url === '/api/auth/csrf') return response({ csrfToken: 'test-csrf' });
+    if (url === '/api/auth/resend-verification') return response({ message: 'Verification email sent. Check your inbox and spam folder.' });
+    if (url === '/api/auth/cancel-email-change') { user = { ...user, pendingEmail: null }; return response({ user }); }
     if (url === '/api/auth/logout' || url === '/api/auth/logout-all') { user = null; return response({ message: 'Signed out.' }); }
     if (url === '/api/categories') return response({ items: [] });
     if (url === '/api/cart') return response({ items: [], itemCount: 0 });
     if (url === '/api/addresses') return response({ items: [], defaultAddressId: null, selectedAddressId: null });
     if (url === '/api/payments/methods') return response({ items: [] });
+    if (url.startsWith('/api/orders?')) return response({ orders: [], pagination: { page: 1, total: 0, totalPages: 0, limit: 20 } });
     throw new Error(`Unexpected request: ${url}`);
   }));
 });
@@ -41,7 +45,7 @@ test('account defaults to Profile and navigation has linkable placeholder routes
   for (const [name, path, empty] of [['Addresses', 'addresses', 'No saved addresses yet. Add your first delivery address.'], ['Payment methods', 'payment-methods', 'No saved cards'], ['Orders', 'orders', 'No orders yet.']]) {
     await userEvent.click(within(nav).getByRole('link', { name }));
     expect(window.location.pathname).toBe(`/account/${path}`);
-    expect(screen.getByRole('heading', { name, exact: true })).toBeVisible();
+    expect(screen.getByRole('heading', { name: name === 'Orders' ? 'Your orders' : name, exact: true })).toBeVisible();
     expect(await screen.findByText(empty)).toBeVisible();
     expect(within(nav).getByRole('link', { name })).toHaveAttribute('aria-current', 'page');
     expect(screen.getByRole('navigation', { name: 'Breadcrumb' })).toHaveTextContent(`Home/Account/${name}`);
@@ -49,7 +53,7 @@ test('account defaults to Profile and navigation has linkable placeholder routes
   expect(calls.filter(({ options }) => options.method && options.method !== 'GET')).toHaveLength(0);
 });
 
-test.each(['profile', 'addresses', 'payment-methods', 'orders'])('direct account/%s route loads and is protected', async (tab) => {
+test.each(['profile', 'security', 'addresses', 'payment-methods', 'orders'])('direct account/%s route loads and is protected', async (tab) => {
   user = null;
   window.history.replaceState({}, '', `/account/${tab}`);
   render(<App />);
@@ -60,7 +64,7 @@ test.each(['profile', 'addresses', 'payment-methods', 'orders'])('direct account
 test.each([['addresses', 'Addresses'], ['payment-methods', 'Payment methods'], ['orders', 'Orders']])('signed-in direct account/%s route survives a fresh mount', async (path, title) => {
   window.history.replaceState({}, '', `/account/${path}`);
   render(<App />);
-  expect(await screen.findByRole('heading', { name: title, exact: true })).toBeVisible();
+  expect(await screen.findByRole('heading', { name: title === 'Orders' ? 'Your orders' : title, exact: true })).toBeVisible();
 });
 
 test('email edit validates, reports server errors, saves and persists after remount', async () => {
@@ -80,8 +84,9 @@ test('email edit validates, reports server errors, saves and persists after remo
   await userEvent.click(screen.getByRole('button', { name: 'Save', exact: true }));
   expect(await screen.findByRole('button', { name: /Saving/ })).toBeDisabled();
   resolve();
-  expect(await screen.findByText('Email saved.')).toBeVisible();
-  expect(within(screen.getByRole('region', { name: 'Profile' })).getByText('new@example.com')).toBeVisible();
+  expect(await screen.findByText(/Email change pending/)).toBeVisible();
+  expect(within(screen.getByRole('region', { name: 'Profile' })).getByText('ada@example.com', { exact: true })).toBeVisible();
+  expect(within(screen.getByRole('region', { name: 'Pending email change' })).getByText('new@example.com')).toBeVisible();
   await waitFor(() => expect(screen.getByRole('button', { name: 'Edit email' })).toHaveFocus());
   const save = calls.find(({ options }) => options.method === 'PATCH');
   expect(save.options.credentials).toBe('include');
@@ -111,17 +116,26 @@ test('missing values offer Add actions, international phones validate and cancel
 });
 
 
-test('verification explains availability without making a request or changing status', async () => {
+test('Verify sends an email without falsely marking the address verified', async () => {
   render(<App />);
   await userEvent.click(await screen.findByRole('button', { name: 'Verify' }));
-  const dialog = screen.getByRole('dialog', { name: 'Contact verification' });
-  expect(within(dialog).getByText(/aren't available yet/)).toBeVisible();
-  await userEvent.click(within(dialog).getByRole('button', { name: 'Got it' }));
-  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(await screen.findByText(/Verification email sent/)).toBeVisible();
   expect(screen.getAllByText('Unverified')).toHaveLength(2);
-  expect(calls.filter(({ options }) => options.method && options.method !== 'GET')).toHaveLength(0);
-  await userEvent.click(screen.getByRole('button', { name: 'Verify', exact: true }));
-  expect(screen.getByRole('dialog', { name: 'Contact verification' })).toBeVisible();
+  expect(calls.filter(({ url }) => url === '/api/auth/resend-verification')).toHaveLength(1);
+});
+
+test('verified emails have a real badge and pending changes can be cancelled', async () => {
+  user.emailVerified = true;
+  user.pendingEmail = 'pending@example.com';
+  render(<App />);
+  expect(await screen.findByText('Verified', { exact: true })).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Verify', exact: true })).not.toBeInTheDocument();
+  const pending = screen.getByRole('region', { name: 'Pending email change' });
+  expect(within(pending).getByText('pending@example.com')).toBeVisible();
+  await userEvent.click(within(pending).getByRole('button', { name: 'Cancel email change' }));
+  expect(await screen.findByText(/Email change cancelled/)).toBeVisible();
+  expect(screen.queryByRole('region', { name: 'Pending email change' })).not.toBeInTheDocument();
+  expect(screen.getByText('ada@example.com', { selector: '.profile-field-value' })).toBeVisible();
 });
 
 test('sign out everywhere requires confirmation and cancel keeps the session', async () => {

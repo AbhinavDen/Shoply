@@ -1,6 +1,6 @@
 import { pool } from '../../db/db.js';
 import { httpError } from '../../shared/errors.js';
-import { getCartVariant } from '../products/index.js';
+import { getCartVariant, lockCheckoutVariants } from '../products/index.js';
 import * as repository from './cart.repository.js';
 
 function summarize(rows) {
@@ -20,6 +20,22 @@ function summarize(rows) {
 
 export async function getCart(userId) {
   return summarize(await repository.readItems(userId));
+}
+
+export async function lockCartForCheckout(client, userId) {
+  await repository.lockCart(client, userId);
+}
+
+// Caller owns the transaction and must hold the cart lock before clearing items.
+export async function clearCart(client, userId) {
+  await repository.clearCart(client, userId);
+}
+
+// Caller must lock the cart first and keep this transaction open during checkout.
+export async function getCartForCheckout(client, userId) {
+  const variantIds = await repository.readVariantIds(client, userId);
+  if (variantIds.length > 0) await lockCheckoutVariants(client, variantIds);
+  return summarize(await repository.readItems(userId, client.query.bind(client)));
 }
 
 export async function changeCart(userId, action, { variantId, itemId, quantity }) {

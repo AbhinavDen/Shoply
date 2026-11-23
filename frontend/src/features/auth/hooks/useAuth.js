@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { getCurrentUser, submitAuth, endSession, updateProfile } from '../api/auth.api.js';
+import { getCurrentUser, submitAuth, endSession, updateProfile, requestPasswordReset, resetPassword, changePassword, resendVerification, verifyEmail, cancelEmailChange } from '../api/auth.api.js';
 
 const userKey = ['auth', 'user'];
 
@@ -16,12 +16,15 @@ export function useAuth() {
 
 export function useUpdateProfile() {
   const client = useQueryClient();
+  const userId = client.getQueryData(userKey)?.id;
   return useMutation({
     mutationFn: updateProfile,
     onMutate: () => client.cancelQueries({ queryKey: userKey }),
-    onSuccess: ({ user }) => client.setQueryData(userKey, user),
+    onSuccess: ({ user }) => {
+      if (client.getQueryData(userKey)?.id === userId) client.setQueryData(userKey, user);
+    },
     onError: (error) => {
-      if (error.status === 401) return replaceUser(client, null);
+      if (error.status === 401 && client.getQueryData(userKey)?.id === userId) return replaceUser(client, null);
     },
   });
 }
@@ -34,6 +37,34 @@ export function useAuthSubmit(mode) {
   });
 }
 
+export function usePasswordRecovery(reset) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: reset ? resetPassword : requestPasswordReset,
+    retry: false,
+    gcTime: 0,
+    onSuccess: () => reset ? replaceUser(client, null) : undefined,
+  });
+}
+
+export function useChangePassword() {
+  const client = useQueryClient();
+  const userId = client.getQueryData(userKey)?.id;
+  return useMutation({
+    mutationFn: changePassword,
+    retry: false,
+    gcTime: 0,
+    onSuccess: async ({ user }) => {
+      if (client.getQueryData(userKey)?.id !== userId) return;
+      await client.cancelQueries({ queryKey: userKey });
+      if (client.getQueryData(userKey)?.id === userId) client.setQueryData(userKey, user);
+    },
+    onError: (error) => {
+      if (error.status === 401 && client.getQueryData(userKey)?.id === userId) return replaceUser(client, null);
+    },
+  });
+}
+
 export function useLogout() {
   const client = useQueryClient();
   return useMutation({
@@ -41,6 +72,26 @@ export function useLogout() {
     onSuccess: () => replaceUser(client, null),
     onError: (error) => {
       if (error.status === 401) return replaceUser(client, null);
+    },
+  });
+}
+
+export function useEmailVerification(action) {
+  const client = useQueryClient();
+  const userId = client.getQueryData(userKey)?.id;
+  return useMutation({
+    mutationFn: action === 'verify' ? verifyEmail : action === 'cancel' ? cancelEmailChange : resendVerification,
+    retry: false,
+    gcTime: 0,
+    onSuccess: async (result) => {
+      if (action === 'verify') return client.invalidateQueries({ queryKey: userKey });
+      if (client.getQueryData(userKey)?.id !== userId) return;
+      if (action === 'resend') return client.invalidateQueries({ queryKey: userKey });
+      await client.cancelQueries({ queryKey: userKey });
+      if (result.user && client.getQueryData(userKey)?.id === userId) client.setQueryData(userKey, result.user);
+    },
+    onError: (error) => {
+      if (action !== 'verify' && error.status === 401 && client.getQueryData(userKey)?.id === userId) return replaceUser(client, null);
     },
   });
 }

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useCart, useCartMutation } from '../hooks/useCart';
 import { Button } from '../../../components/ui/Button';
 import { QuantityStepper } from '../../../components/ui/QuantityStepper';
@@ -38,6 +38,7 @@ function CartItem({ item, busy, onUpdate, onRemove }) {
 }
 
 export function Cart() {
+  const navigate = useNavigate();
   const cart = useCart();
   const update = useCartMutation('update');
   const remove = useCartMutation('remove');
@@ -45,7 +46,6 @@ export function Cart() {
   const busy = update.isPending || remove.isPending || restore.isPending;
   const error = update.error || remove.error || restore.error;
   const [notice, setNotice] = useState(null);
-  const [checkoutInfo, setCheckoutInfo] = useState(false);
   function change(mutation, body, message, removedItem = null) {
     const previousNotice = notice;
     update.reset(); remove.reset(); restore.reset(); setNotice(null);
@@ -81,10 +81,9 @@ export function Cart() {
             <dl><div><dt>Subtotal ({count} {count === 1 ? 'item' : 'items'})</dt><dd>{formatCurrency(cart.data.subtotalMinor)}</dd></div>
               <div><dt>Delivery</dt><dd>Calculated at checkout</dd></div>
               <div className="cart-total"><dt>Total<span>Before delivery</span></dt><dd><strong>{formatCurrency(cart.data.subtotalMinor)}</strong></dd></div></dl>
-            <Button variant="primary" size="lg" className="checkout-button" aria-describedby="checkout-note" aria-expanded={checkoutInfo}
-              onClick={() => setCheckoutInfo(!checkoutInfo)}>Checkout <span className="checkout-badge">Coming soon</span></Button>
+            <Button variant="primary" size="lg" className="checkout-button" aria-describedby="checkout-note" disabled={busy || cart.isFetching || cart.isError || cart.data.items.some((item) => !item.available)}
+              onClick={() => navigate('/checkout')}>Checkout</Button>
             <p id="checkout-note" className="checkout-note">Demo store · No payment will be taken.</p>
-            {checkoutInfo && <Toast>Checkout isn’t available yet. Your items will stay saved in your account.</Toast>}
             <Link className="button continue-shopping" to="/products">Continue shopping <span aria-hidden="true">→</span></Link>
           </aside>
         </div> : <section className="empty-cart"><span className="empty-cart-icon"><Icon name="bag" /></span>

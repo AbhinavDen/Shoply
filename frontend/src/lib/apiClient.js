@@ -3,6 +3,7 @@ export class ApiError extends Error {
     super(data.message || 'Something went wrong. Please try again.');
     this.status = status;
     this.fields = data.fields || {};
+    this.details = data.details || {};
   }
 }
 
@@ -12,8 +13,8 @@ async function decode(response) {
   return data;
 }
 
-export async function apiClient(path, { method = 'GET', body, signal } = {}) {
-  const headers = {};
+export async function apiClient(path, { method = 'GET', body, signal, headers: customHeaders = {} } = {}) {
+  const headers = { ...customHeaders };
   if (method !== 'GET') {
     const csrf = await fetch('/api/auth/csrf', { credentials: 'include', signal }).then(decode);
     headers['X-CSRF-Token'] = csrf.csrfToken;

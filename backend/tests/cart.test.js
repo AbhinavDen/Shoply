@@ -87,6 +87,9 @@ test('cart API persists customer carts and enforces ownership, stock and CSRF', 
     const cart = await customer.get('/api/cart').expect(200);
     assert.equal(cart.body.subtotalMinor, 26000);
     assert.equal(cart.body.items[0].available, false);
+    const preview = await mutate(customer, 'post', '/api/checkout/preview', { addressId: randomUUID() });
+    assert.equal(preview.status, 409);
+    assert.deepEqual(preview.body.details, { unavailableItems: [{ itemId, name: 'Cup' }] });
     await pool.query("UPDATE products SET status='archived' WHERE id=$1", [productId]);
     assert.equal((await mutate(customer, 'post', '/api/cart/items', { variantId, quantity: 1 })).status, 409);
     assert.equal((await mutate(customer, 'post', '/api/cart/items', { variantId: randomUUID(), quantity: 1 })).status, 409);

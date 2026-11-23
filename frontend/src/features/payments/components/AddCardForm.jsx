@@ -8,7 +8,7 @@ import { CardBrandIcon } from './CardBrandIcon';
 
 const labels = { number: 'Card number', expirationDate: 'Expiry date', cvv: 'Security code (CVV)' };
 
-export function AddCardForm({ userId, onClose, onSaved, onSavingChange }) {
+export function AddCardForm({ userId, onClose, onSaved, onSavingChange, onTokenized }) {
   const { mutateAsync: requestToken, reset } = useClientToken();
   const { mutateAsync: saveCard, reset: resetSave } = useSavePaymentMethod(userId);
   const number = useRef(null);
@@ -101,6 +101,10 @@ export function AddCardForm({ userId, onClose, onSaved, onSavingChange }) {
       const result = await hostedFields.current.tokenize({ vault: false });
       if (!active.current) return;
       if (typeof result?.nonce !== 'string' || !result.nonce) throw new Error('No nonce returned.');
+      if (onTokenized) {
+        onTokenized(result.nonce);
+        return;
+      }
       let savedCard;
       try {
         savedCard = await saveCard(result.nonce);
@@ -135,8 +139,8 @@ export function AddCardForm({ userId, onClose, onSaved, onSavingChange }) {
   }
 
   return <div className="account-dialog payment-add-dialog">
-    <h2>Add a card</h2>
-    <p className="payment-dialog-description" id="payment-dialog-description">Sandbox: enter a test card, not a real one. No purchase will be made.</p>
+    <h2>{onTokenized ? 'Use a new card' : 'Add a card'}</h2>
+    <p className="payment-dialog-description" id="payment-dialog-description">{onTokenized ? 'Sandbox: use a test card. It will not be saved. Confirm order and pay to submit the payment.' : 'Sandbox: enter a test card, not a real one. No purchase will be made.'}</p>
     <p className="payment-test-number">Test Visa: 4111 1111 1111 1111</p>
     <form onSubmit={submit} aria-label="Test card setup">
       <div className="payment-form-feedback">
@@ -163,12 +167,12 @@ export function AddCardForm({ userId, onClose, onSaved, onSavingChange }) {
           <span id="payment-cvv-error" className="payment-field-error">{errors.cvv}</span>
         </div>
       </div>
-      <p className="payment-security-note"><Icon name="lock" />Card details go directly to Braintree. Shoply keeps only the brand, last four digits and expiry.</p>
+      <p className="payment-security-note"><Icon name="lock" />Card details go directly to Braintree. {onTokenized ? 'This card will not be saved to your account.' : 'Shoply keeps only the brand, last four digits and expiry.'}</p>
       <div className="account-actions payment-form-actions">
         <Button variant="ghost" disabled={state === 'submitting'} onClick={onClose}>Cancel</Button>
         {state === 'error'
           ? <Button onClick={() => { setMessage(''); setState('loading'); setAttempt((value) => value + 1); }}>Try again</Button>
-          : <Button type="submit" variant="primary" disabled={state === 'loading' || !valid} loading={state === 'submitting'}>{state === 'submitting' ? 'Saving...' : 'Save card'}</Button>}
+          : <Button type="submit" variant="primary" disabled={state === 'loading' || !valid} loading={state === 'submitting'}>{state === 'submitting' ? onTokenized ? 'Processing...' : 'Saving...' : onTokenized ? 'Use this card' : 'Save card'}</Button>}
       </div>
     </form>
   </div>;

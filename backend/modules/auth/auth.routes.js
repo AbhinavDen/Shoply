@@ -6,6 +6,11 @@ import {
   loginLimiter,
   registrationLimiter,
   csrfLimiter,
+  passwordResetLimiter,
+  passwordResetSubmitLimiter,
+  passwordChangeLimiter,
+  verificationSendLimiter,
+  verificationConfirmLimiter,
 } from "../../shared/rateLimits.js";
 
 const router = Router();
@@ -21,8 +26,15 @@ router.post(
   controller.register,
 );
 router.post("/login", protectMutation, loginLimiter, controller.login);
+router.post('/forgot-password', protectMutation, passwordResetLimiter, controller.forgotPassword);
+router.post('/reset-password', protectMutation, passwordResetSubmitLimiter, controller.resetPassword);
+router.post('/change-password', protectMutation, requireAuth, passwordChangeLimiter, controller.changePassword);
+router.post('/resend-verification', protectMutation, requireAuth, verificationSendLimiter, controller.resendVerification);
+router.post('/verify-email', protectMutation, verificationConfirmLimiter, controller.verifyEmail);
+router.post('/cancel-email-change', protectMutation, requireAuth, controller.cancelEmailChange);
 router.get("/me", requireAuth, controller.me);
-router.patch("/me", protectMutation, requireAuth, controller.updateProfile);
+router.patch('/me', protectMutation, requireAuth, controller.validateProfile,
+  (req, res, next) => req.body?.email !== undefined ? verificationSendLimiter(req, res, next) : next(), controller.updateProfile);
 router.post("/logout", protectMutation, requireAuth, controller.logout);
 router.post("/logout-all", protectMutation, requireAuth, controller.logoutAll);
 

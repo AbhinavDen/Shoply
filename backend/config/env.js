@@ -21,6 +21,10 @@ export const env = {
   production,
   appOrigin,
   jwtSecret: process.env.JWT_SECRET,
+  redis: {
+    host: process.env.REDIS_HOST?.trim() || '127.0.0.1',
+    port: Number(process.env.REDIS_PORT || 6379),
+  },
   smtp: {
     host: process.env.SMTP_HOST?.trim() || '',
     port: Number(process.env.SMTP_PORT || 587),
@@ -30,6 +34,7 @@ export const env = {
   },
   geoapifyApiKey: process.env.GEOAPIFY_API_KEY || '',
   braintree: {
+    merchantAccountId: process.env.BRAINTREE_MERCHANT_ACCOUNT_ID?.trim() || '',
     merchantId: process.env.BRAINTREE_MERCHANT_ID?.trim() || '',
     publicKey: process.env.BRAINTREE_PUBLIC_KEY?.trim() || '',
     privateKey: process.env.BRAINTREE_PRIVATE_KEY?.trim() || '',

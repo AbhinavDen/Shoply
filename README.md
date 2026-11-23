@@ -8,7 +8,7 @@ Prerequisites: Node.js 22.19+ (Node 24 recommended) and Docker with Compose.
 
 1. Copy `.env.example` to `.env`, set the two passwords and generate `JWT_SECRET` with the command shown in that file. A configured `.env` already exists on this machine. Never commit it.
 2. Run `npm install` from the project root.
-3. Run `npm run db:up` to start PostgreSQL and pgAdmin.
+3. Run `npm run db:up` to start PostgreSQL, pgAdmin and Redis.
 4. Run `npm run db:migrate` to apply SQL migrations.
 5. Run `npm run db:seed` to insert the optional development catalog (32 sample products and 44 variants). It is safe to rerun and refuses production execution.
 6. Run `npm run dev` to start both the API and React development server.
@@ -19,6 +19,48 @@ Prerequisites: Node.js 22.19+ (Node 24 recommended) and Docker with Compose.
 - PostgreSQL from the host: `127.0.0.1:5433`, database/user/password from `.env`.
 
 In pgAdmin, register a server with hostname **postgres**, port **5432**, maintenance database matching `POSTGRES_DB`, and credentials matching `POSTGRES_USER` / `POSTGRES_PASSWORD`. Containers use the Docker service name and internal port rather than the host port.
+
+## Local Redis and BullMQ connection setup (steps 1–2)
+
+Start Redis alone with `docker compose up -d --wait redis` and check it with
+`docker compose exec -T redis redis-cli ping` (expected: `PONG`). Node processes
+on this machine will connect to `127.0.0.1:6379`; `REDIS_PORT` in the root `.env`
+can override that host port. Other Compose services would use `redis:6379`.
+This local development service has no password and is published only on loopback.
+
+Redis uses the official `redis:8.10.3-alpine` image, a `redis_data` volume, AOF
+persistence with an every-second fsync policy, and `maxmemory-policy noeviction`
+with a 256 MB dataset limit. This keeps queue keys from being silently evicted;
+writes fail when the memory limit is reached. Persistence reduces data loss but
+does not guarantee zero loss on a crash. `docker compose stop redis` stops Redis
+without deleting its volume. Redis logs: `docker compose logs -f redis`.
+
+BullMQ and ioredis are installed in the backend. Set `REDIS_HOST=127.0.0.1` and
+`REDIS_PORT=6379` in the root `.env` (these are also the defaults). Changing
+`REDIS_PORT` also requires recreating the Redis container. `REDIS_HOST` configures
+the Node client, while the Compose service publishes its host port using `REDIS_PORT`.
+
+`backend/config/env.js` reads these values into `env.redis`.
+`backend/config/redis.js` exports two connection factories:
+
+- `createProducerConnection()` is for code adding jobs during HTTP requests.
+  It disables the offline command queue, allows one retry per pending request,
+  and limits command and connection waits to five seconds.
+- `createWorkerConnection()` is for the future background worker. It uses
+  `maxRetriesPerRequest: null`, keeps the offline command queue enabled, and omits
+  a command timeout so blocking queue commands can wait. Both clients reconnect
+  with increasing delays capped at two seconds.
+
+Connections start only when a factory is called. The caller owns each connection
+and must close it when done. No Redis connection is created just by importing the
+module, and the Express server does not call these helpers yet. Error events log
+a generic role-specific message without connection credentials or job payloads.
+
+Run `npm run redis:check --workspace backend` to open each connection, wait for
+readiness, send `PING` and close both clients. This check has a ten-second overall
+deadline and exits nonzero on failure. It creates no jobs or queue data.
+No queue or worker has been created. Existing email flows still send directly
+through Nodemailer; the next step is a practice queue and producer script.
 
 ## SMTP email setup
 
@@ -32,7 +74,147 @@ backend services. It creates a reusable Nodemailer transporter on first use,
 requires encrypted SMTP (STARTTLS on port 587, immediate TLS on port 465), and
 returns sanitized 503 errors for missing configuration or delivery failures.
 SMTP acceptance does not guarantee inbox delivery. No email is sent at startup.
-Password-reset endpoints and email templates are not implemented yet.
+The forgot-password endpoint uses this helper to send a plain-text reset email.
+
+### Password recovery
+
+The login page links to `/forgot-password`. Its form sends
+`POST /api/auth/forgot-password` with `{ "email": "user@example.com" }`.
+The reset link should target `/reset-password?token=<raw-token>`.
+That page validates matching new passwords (15–128 characters) and sends
+`POST /api/auth/reset-password` with `{ "token": "<raw-token>", "password": "<new-password>" }`.
+Confirmation stays in the browser and is not included in the request.
+Both requests use the existing API client, credentialed cookies and CSRF header;
+the frontend does not store passwords or reset tokens in browser storage.
+
+The frontend accepts a successful JSON response or 204 from these endpoints.
+It shows a generic email confirmation only after success, handles failures and rate
+limits, and offers a new link for invalid/expired tokens (400 or 410). Successful
+password reset clears the local auth/account cache and links to login. Both forms
+are connected to the API. Live delivery still depends on working SMTP credentials
+and the provider's sender configuration.
+
+`POST /api/auth/forgot-password` accepts exactly `{ "email": "user@example.com" }`.
+It requires the allowed Origin, JSON content type and CSRF header/cookie, but no
+login session. It trims/lowercases the email and returns 400 for invalid input,
+403 for failed CSRF/origin checks and 429 after five requests per IP per 15 minutes.
+Otherwise, known and unknown accounts receive 200 with the same response:
+
+```json
+{ "message": "If an account exists for this email, we will send a password reset link." }
+```
+
+For an existing account, the service generates 32 random bytes, emails the hex token
+in a link under the configured `APP_ORIGIN`, and stores only its SHA-256 hash in
+`password_reset_tokens` with a 30-minute expiry. A database-enforced 60-second
+cooldown suppresses duplicate sends across IPs; later requests replace the previous
+token. Requesting a reset does not change the password or revoke sessions.
+SMTP failures log a generic message, remove the failed token by its hash, and retain
+the same HTTP confirmation to avoid exposing account existence through errors.
+Email is sent synchronously, so response timing can still differ; durable background
+delivery is deferred. Acceptance is not a guarantee of delivery to the inbox.
+Tests use isolated PostgreSQL schemas and mocked SMTP; they never send real emails.
+
+`POST /api/auth/reset-password` accepts exactly:
+
+```json
+{ "token": "<64-character-lowercase-hex-token>", "password": "<15-to-128-character-password>" }
+```
+
+It requires allowed Origin, JSON content type and CSRF header/cookie, but no login.
+Validation failures and invalid, expired, replaced or consumed tokens return 400;
+CSRF failures return 403. The endpoint has a separate limit of ten attempts per IP
+per 15 minutes (429), so requesting an email does not consume reset-submit attempts.
+The service hashes the new password using Argon2id and hashes the token using
+SHA-256. One transaction locks the account, rechecks and consumes the unexpired
+token, updates the password and revokes all sessions. Any failure rolls back all
+three changes. Concurrent submissions of one token can succeed only once.
+Success clears this browser's session cookie and returns 200:
+
+```json
+{ "message": "Your password has been reset. Sign in with your new password." }
+```
+
+Resetting does not automatically sign the user in. Login rechecks the verified
+password hash while holding the same account lock, preventing stale password
+verification from creating a session after a reset. Confirming a new profile email
+invalidates pending reset links; requesting an email change or changing only the phone does not. No new configuration,
+dependencies or migrations are required for reset submission.
+
+### Account security and password changes
+
+`/account/security` is a protected account tab with a password card and an
+expandable change-password form. It collects the current password, new password
+and confirmation. Cancel discards the values; fields and submission/cancel
+controls are disabled while saving. Passwords start masked, with a show option.
+The confirmation stays in the browser. One request sends both passwords:
+
+```http
+POST /api/auth/change-password
+Content-Type: application/json
+X-CSRF-Token: <csrf-token>
+
+{ "currentPassword": "<current-password>", "newPassword": "<new-password>" }
+```
+
+The endpoint requires the session cookie and allowed Origin. It accepts only
+those two fields. The new password must contain 15–128 characters and differ
+from the current password. The account ID always comes from the session.
+Incorrect current passwords return 400 with a `currentPassword` field error;
+they do not sign the user out. Invalid input returns 400, expired/missing sessions
+return 401, failed Origin/CSRF checks return 403, and more than five attempts per
+IP per 15 minutes return 429. Passwords are not logged or saved in browser storage.
+
+After verifying the current Argon2id hash, the service generates the new hash and
+a fresh session. One transaction locks the account, rechecks the verified hash and
+initiating session, updates the password, deletes pending reset links, revokes old
+sessions and inserts the replacement session. Failure rolls back every change.
+This prevents a stale or concurrently revoked session from changing the password.
+Success sets a new HTTP-only session cookie and returns 200 with `{ "user": { ... },
+"message": "Password changed. Other devices have been signed out." }`. This browser
+stays signed in and the UI confirms the change; other devices must sign in again.
+No migrations, configuration changes or additional dependencies are needed.
+
+## Email verification
+
+Run `npm run db:migrate` to apply `009_email_verification.sql`. Existing accounts
+start unverified; signup sends a verification email without blocking account creation
+if delivery fails. Login and browsing remain available while unverified. Checkout is
+not implemented yet; its future backend must require a verified email.
+
+Public user responses include `emailVerified` (boolean) and `pendingEmail` (nullable).
+The profile badge reflects the server state. Email edits through `PATCH /api/auth/me`
+keep the login email and its verification status until the new address is confirmed.
+The pending address can be replaced or cancelled. Phone verification remains deferred.
+
+| Endpoint | JSON body | Authentication |
+| --- | --- | --- |
+| `POST /api/auth/resend-verification` | `{}` | Session required |
+| `POST /api/auth/verify-email` | `{ "token": "<64-character-hex-token>" }` | No session required |
+| `POST /api/auth/cancel-email-change` | `{}` | Session required |
+
+All three endpoints require allowed Origin, JSON content type and a CSRF header/cookie.
+Tokens contain 32 random bytes; only their SHA-256 hashes are stored, bound to a user
+and target email, with a 24-hour expiry. Resending replaces the previous token. A
+per-account 60-second cooldown survives pending-target changes. Resends and email
+edits share a five-per-IP-per-hour limit; confirmation permits 20 attempts per IP per
+15 minutes. Rate limits return 429, malformed/expired/used tokens return 400,
+unauthenticated protected requests return 401, CSRF failures return 403, an email
+claimed before confirmation returns 409, and explicit resend delivery errors return 503.
+
+Links open `/verify-email?token=...`. Opening the page never consumes the token;
+the user explicitly selects Verify email to POST it. One transaction locks the user,
+rechecks token target and expiry, updates verification status and consumes the token.
+For an email change it also clears pendingEmail, invalidates password-reset links and
+revokes all sessions. Sign in again using the new address. Verifying the current
+address preserves sessions and never signs in a visitor automatically. Confirmation
+returns only a message, never another account's user data or credentials.
+
+Tests run with `npm test --workspace backend`; its preload supplies dummy SMTP
+settings and a local transport so automatic signup emails cannot reach real inboxes.
+Provider interaction tests override that transport to exercise failures. No new
+dependencies or environment settings are required. Live Brevo delivery and inbox
+placement must be checked separately.
 
 ## Structure
 
@@ -308,7 +490,7 @@ Successful responses return `{ items, itemCount, subtotalMinor, currency: "SEK" 
 
 The home page `/`, catalog `/products` and details `/products/:id` are public. `/login` and `/signup` open from the account link. `/account` requires authentication and returns visitors to their intended internal page after login.
 
-Registration requires `firstName`, `lastName`, `phoneNumber`, `email`, and `password`. Names support Unicode. Valid Swedish mobile and landline numbers are stored in E.164 format (`+46…`); email is trimmed and lowercased with database-enforced uniqueness. Phone numbers are not unique account identifiers. Passwords must contain 15–128 characters and are stored as salted Argon2id hashes. Email/SMS ownership verification and password recovery are not implemented yet.
+Registration requires `firstName`, `lastName`, `phoneNumber`, `email`, and `password`. Names support Unicode. Valid Swedish mobile and landline numbers are stored in E.164 format (`+46…`); email is trimmed and lowercased with database-enforced uniqueness. Phone numbers are not unique account identifiers. Passwords must contain 15–128 characters and are stored as salted Argon2id hashes. Email ownership verification and password recovery are implemented. SMS ownership verification remains deferred.
 
 The `users.role` column accepts only `customer` or `admin`. Public registration always creates a customer and rejects extra fields such as `role`. To promote an existing account locally:
 
@@ -453,7 +635,7 @@ See [the storefront redesign notes](docs/storefront-redesign.md) for the respons
 
 The storefront uses a centered 1200px container with 16/24/32px responsive gutters. CSS custom properties in `frontend/src/styles/globals.css` define the palette, spacing, type scale and radii; `storefront.css` supplies shared controls and containers. Header, product-detail and cart styles remain beside their features. Native dialogs provide the mobile navigation and image zoom; native details elements provide product accordions. Motion respects `prefers-reduced-motion`.
 
-Product recommendations use the real category catalog API, exclude the current product, and disappear when no alternatives are available. Photos use existing catalog assets, with a labeled fallback when missing. Shipping and returns copy makes no service promises for this demo. Checkout remains coming soon; the account Orders tab is a placeholder with no order API. Dark mode is not implemented.
+Product recommendations use the real category catalog API, exclude the current product, and disappear when no alternatives are available. Photos use existing catalog assets, with a labeled fallback when missing. Shipping and returns copy makes no service promises for this demo. Checkout supports sandbox payments; the account Orders tab shows the customer's saved order history. Dark mode is not implemented.
 
 ## Account area
 
@@ -520,7 +702,7 @@ upstream license are in `frontend/public/images/payment-brands/`.
 
 Profile displays and edits the current user's email and phone. `PATCH /api/auth/me` accepts a nonempty object containing only `email` and/or `phoneNumber`, for example `{ "phoneNumber": "+12025550123" }`, and returns `{ "user": { ... } }` with the same public fields as `GET /api/auth/me`. It requires the session cookie, CSRF token and allowed Origin. Emails are normalized to lowercase and must be unique; phones must include `+` and a valid country code and are stored in E.164 format. Invalid input returns 400 with field errors, duplicate emails return 409, and unauthenticated requests return 401. The user ID always comes from the session. Successful saves update the shared auth query cache and PostgreSQL user record.
 
-Email and phone ownership verification is intentionally deferred (TODO in the profile service). Changing email also changes the login email immediately. Existing registration still requires email and a Swedish phone number; the profile UI supports missing values defensively, without changing registration or the database's required fields. Existing sign-out controls remain available. No migrations, dependencies or environment variables were added.
+Email edits are saved as pendingEmail and only replace the login email after verification. Phone ownership verification remains deferred. Existing registration still requires email and a Swedish phone number; the profile UI supports missing values defensively, without changing registration or the database's required fields. Existing sign-out controls remain available. Email verification uses migration 009 and the existing SMTP configuration.
 
 
 ### Remove a saved card
@@ -542,3 +724,211 @@ the authenticated user's query cache, refreshes the Vault list and announces rem
 Account changes reset dialogs and prevent late responses from changing another
 user's cache. Cancel sends no deletion request; failures keep the existing card
 visible. No migrations, dependencies or configuration changes are needed.
+
+### Checkout preview
+
+The authenticated `/checkout` route is available from the cart's Checkout button.
+It uses existing cart, saved-address and saved-card APIs. Customers can choose or
+add an address through the address book, select an unexpired card locally, or add
+a sandbox card through the existing Braintree Hosted Fields form. Address changes
+persist using the existing delivery selection API; checkout card selection is
+local to this page and resets on leaving it or switching accounts.
+
+Reviewing checkout does not create orders, reserve inventory,
+charge cards or clear the cart. Confirm order and pay creates an order and submits
+a sandbox payment. The order summary displays the preview API's subtotal, delivery cost and total in SEK.
+Totals are hidden while loading, refreshing or after an error; choosing a delivery
+address is required. Arrival estimates are pending.
+No new endpoints, migrations, environment variables or dependencies are required.
+
+### Checkout preview backend scaffold
+
+`POST /api/checkout/preview` is connected through the checkout routes, controller
+and service. It requires an authenticated session, allowed Origin, JSON content
+type and the existing CSRF cookie/header. The intended request is
+`{ "addressId": "a-valid-uuid" }`. The controller requires exactly this field,
+normalizes the UUID to lowercase, and rejects missing/invalid IDs, invalid body
+shapes and extra fields with HTTP 400 and field errors. The service reads the
+session user's cart through the cart module's public `getCart` service and rejects
+empty carts with HTTP 400 (`Your cart is empty.`). If any item's `available` flag
+is false (inactive product/variant or insufficient current stock), it returns HTTP
+409 with a message and `details.unavailableItems`, an array of
+`{ "itemId": "cart-item-uuid", "name": "Product name" }` for every unavailable item.
+IDs refer to cart items, so the frontend can match individual cart rows.
+before looking up the address. It then uses the addresses
+module's public `getDeliveryAddress(userId, addressId)` service to look up the
+address with both IDs. Missing and foreign addresses return the same HTTP 404
+(`Delivery address not found.`). Valid requests with nonempty, available carts
+and an owned address return HTTP 200 with
+`{ "items": [...], "deliveryAddress": {...}, "currency": "SEK", "subtotalMinor": 34995, "deliveryMinor": 0, "totalMinor": 34995 }`.
+Amounts are integer öre. Delivery is currently free, so the total equals the
+current cart subtotal. Previewing does not create an order, reserve stock,
+charge a payment or clear the cart.
+The frontend calls this endpoint automatically on entering checkout once the
+cart and selected delivery address are loaded, and rechecks when either changes.
+A 409 response marks matching cart rows and shows one notice linking to the cart.
+Other failures show an error with a Retry action. Results from an older cart
+or address selection are ignored. Confirm order and pay uses the order and payment endpoints below.
+
+### Order creation and stock reservation
+
+`POST /api/orders` requires a session, allowed Origin, JSON body and CSRF
+cookie/header. It accepts only `{ "addressId": "a-valid-uuid", "expectedTotalMinor": 34995 }`.
+It also requires an `Idempotency-Key` header containing a UUID, normalized to
+lowercase and passed into the order service. Missing or malformed keys return
+400 with an `idempotencyKey` field error. Clients must reuse the key when retrying
+the same submission and use a new key for a new submission. This step validates
+the key and checks for an existing order scoped to the session user.
+After validation, the controller calculates a SHA-256 `requestHash` from a fixed
+JSON field order of the normalized `addressId` and `expectedTotalMinor`, and passes
+it into the order service. The key itself is not hashed into the request contents.
+Before reading the current address or cart, the service looks up the session
+user's order by idempotency key. A matching stored hash returns HTTP 200 with
+`{ "order": { "id": "uuid", "status": "pending_payment", "currency": "SEK",
+"subtotalMinor": 34995, "deliveryMinor": 0, "totalMinor": 34995,
+"deliveryAddress": {...}, "items": [...], "expiresAt": "...", "createdAt": "...", "updatedAt": "..." } }`.
+Items contain stored snapshots, not current catalog data. Internal keys, hashes
+and user IDs are not exposed. A different hash returns 409
+(`This idempotency key was already used for a different request.`).
+No match continues through normal validations. The hash does not include cart
+contents; cart fingerprinting remains a subsequent step.
+The expected total must be a nonnegative safe integer in öre. Invalid input returns
+400 with field errors. Ownership is checked using the session user ID through
+the addresses module; missing and foreign addresses both return 404
+(`Delivery address not found.`). The session user's current cart is then checked:
+empty carts return 400; unavailable products/variants or insufficient stock return
+409 with the same `details.unavailableItems` item IDs and names as checkout preview.
+The backend calculates the current total with free delivery. A different expected
+total returns 409 (`Your checkout total has changed. Review your checkout before continuing.`)
+with `details` containing `currency`, `subtotalMinor`, `deliveryMinor` and `totalMinor`.
+Requests passing all checks create an order and return HTTP 200 using the same
+serialized response shape as a replay. After the initial replay lookup,
+new submissions use one database connection and transaction. The cart is locked
+using the same lock as cart mutations, and idempotency is checked again after
+acquiring it. A newly found matching order is returned and the transaction commits.
+Otherwise the owned address is read with a shared lock, products are locked for
+update in UUID order, variants are shared-locked in UUID order, and inventory
+rows are locked for update in variant UUID order. Exclusive product locks match
+the existing trigger that updates the parent product on inventory writes.
+Cart availability and totals are reread on that connection
+after locking. The transaction inserts a `pending_payment` order with address and
+item snapshots, reserves stock using conditional decrements of `inventory.quantity`
+in variant UUID order, clears only the customer's cart items, and commits. Cart
+option text is stored as `{ "description": "Color: White" }`, or `{}` when empty.
+Reservation lifetime defaults to 15 minutes and can be changed through
+`orderReservationMinutes` in `backend/modules/orders/order.constants.js`.
+Any error rolls back all writes; a rollback failure preserves the original error
+and discards the connection. Payment providers are not called during order creation.
+The internal `cancelOrderAndRelease(orderId, reason)` service changes only pending
+orders to `cancelled` and records the reason. In the same transaction it restores
+uncancelled quantities from `order_items`, using the existing checkout lock order,
+and marks those item quantities cancelled. Repeated cancellation returns
+`{ cancelled: false }` without restoring stock again; successful cancellation
+returns `{ cancelled: true }`. Missing orders and non-pending orders are no-ops.
+Missing variant or inventory references cause a 409 and roll back cancellation
+and all stock restoration so reconciliation failures are not silently ignored.
+This service has no customer-facing endpoint; any future route must enforce
+ownership.
+
+The internal `markOrderPaid(orderId)` service must be called only after verifying
+a successful provider payment. It locks the order, then conditionally changes an
+unexpired `pending_payment` order to `paid`, without deducting stock again. The
+expiry check uses database wall-clock time after acquiring the lock. It returns
+`{ paid: true, alreadyPaid: false, refundRequired: false }` for the transition;
+duplicate notifications for paid/confirmed/shipped/delivered orders return
+`alreadyPaid: true`. Overdue pending, cancelled or expired orders remain unchanged
+and return `{ paid: false, alreadyPaid: false, refundRequired: true }`, with a log
+identifying the order for refund review. Payment finalization persists
+`refund_required` on the payment attempt when necessary. Missing orders return
+404. Provider calls run in the payments module; refunds remain manual.
+
+`expirePendingOrders()` selects up to 50 overdue pending orders, oldest first,
+and calls `cancelOrderAndRelease(id, 'expired')` for each. Individual failures are
+logged and do not stop the rest of the batch. The API server starts a simple
+interval scheduler, with the first sweep after 60 seconds; configure its cadence
+through `orderExpiryIntervalMs` in `order.constants.js`. Sweeps do not overlap
+within a process, and shutdown stops the timer and waits for an active sweep
+before closing the database pool. Paid orders are excluded; concurrent payment
+and cancellation serialize through the order row and status guards. Run
+`npm --prefix backend run migrate` before starting the updated API server.
+The frontend order placement button submits sandbox payments.
+
+### Payment attempt storage
+
+Migration `012_payments.sql` adds `payments`, with one row per payment attempt
+linked to an order. It stores an integer SEK amount snapshot, request hash,
+idempotency key, provider transaction ID/status, sanitized failure code and
+timestamps. Attempt statuses are `processing` (the default), `succeeded`,
+`declined`, `unknown` and `refund_required`.
+`UNIQUE (order_id, idempotency_key)` identifies retries. A partial unique index
+allows only one processing, unknown, successful or refund-review attempt per
+order, while declined attempts remain as history and permit another attempt.
+Provider transaction IDs are unique when present. Orders with payment history
+cannot be deleted through the foreign key. No card numbers or CVVs are stored.
+Run `npm --prefix backend run migrate` to apply the migration.
+
+### Sandbox order payments
+
+Checkout supports a saved card or a new card without saving it. Hosted Fields
+tokenizes new cards directly with Braintree; card numbers and CVVs never enter
+React state or Shoply's API. The client first creates an order, then sends a
+separate payment request using the returned ID. See
+[the checkout payment guide](docs/checkout-payments.md) for the flow and API contract.
+
+Successful payments redirect to `/checkout/success/:orderId`, an authenticated
+confirmation page that reloads the owned order from the backend. It shows item
+photos when available, purchased names/options/quantities/prices, delivery address,
+subtotal, delivery cost and total paid. Photos come from the current catalog;
+purchase details remain stored snapshots. Pending, failed and refund-review
+payments do not display success. Successful confirmation clears only that
+order's saved checkout intent, allowing another checkout without a manual reset.
+
+Set `BRAINTREE_MERCHANT_ACCOUNT_ID` in the root `.env` to an active sandbox merchant
+account configured for **SEK**. The existing merchant ID/public/private key
+settings remain required. The payment service verifies the account currency
+before charging; it never treats a SEK amount as EUR. Restart the backend after
+changing configuration. A missing or incompatible account blocks charging with
+a sanitized 503. Sandbox merchant account creation may require the Braintree
+Control Panel; the create-for-currency API requires OAuth onboarding.
+
+`POST /api/payments/orders/:orderId` requires session authentication, Origin,
+JSON, CSRF and a UUID `Idempotency-Key`. Its body accepts exactly one of
+`paymentMethodToken` or `paymentMethodNonce`. Amount/currency come from the order.
+Processing/unknown outcomes return 202; terminal results return 200 with
+`{ order, payment }`. A definite decline is a payment status, not an HTTP error.
+Validation, ownership and expiry errors use 400, 404 and 409; an unavailable or
+foreign saved card returns 422. All responses exclude provider transaction data,
+card credentials and hashes, and use `Cache-Control: no-store`.
+
+`GET /api/payments/orders/:orderId` reads the owner's stored order and latest
+payment. `POST /api/payments/orders/:orderId/reconcile` accepts `{}` with the same
+mutation protections and looks up the existing provider transaction. It never
+creates another charge. A timeout or empty provider search remains uncertain
+and blocks a new attempt. Use Check payment status to recover. Checkout retains
+only order IDs, idempotency keys and the original order input in per-user
+`sessionStorage` for refresh recovery; card tokens/nonces stay in memory.
+
+The order and payment success updates share a short database transaction.
+External provider calls happen after the attempt is committed and before
+finalization, with no database locks held. Definitive declines allow a new
+attempt on the same unexpired order. Late accepted payments are persisted as
+`refund_required`; refund/void execution is still manual. This is a sandbox card
+flow without 3D Secure, automatic final-settlement monitoring or a refund worker.
+
+### Account order history
+
+`/account/orders` displays persisted order cards with dates, recipient names,
+SEK totals, current product photos, purchased item snapshots and actual order
+statuses. Search, date filters, pagination and the Not yet sent view use URL
+state. Paid orders link to their confirmation overview. Buy again, View
+transactions, Invoice, support, seller feedback and review controls are disabled
+placeholders labelled as coming soon; they do not send requests.
+
+`GET /api/orders` requires authentication, uses only the session user's ID and
+returns `Cache-Control: no-store`. Query parameters are `q` (up to 120 characters,
+matches order ID or purchased item name), `period` (`3`, `6`, `12`, or `all`,
+default `3` months), `tab` (`all` or `unsent`), and `page` (positive integer up to
+10000). Unsent includes pending-payment, paid and confirmed orders. Responses
+contain `{ orders, pagination: { page, limit: 20, total, totalPages } }`. Invalid
+filters or extra parameters return 400. No client-supplied user ID is accepted,
+and internal idempotency keys/hashes are not exposed.

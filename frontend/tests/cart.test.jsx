@@ -30,6 +30,8 @@ beforeEach(() => {
         { id: 'out-of-stock', sku: 'CUP-BLUE', priceMinor: 13500, inStock: false, optionValueIds: ['blue'] }],
     } });
     if (url === '/api/cart') return loadingCart ? response({ message: 'Cart unavailable.' }, 503) : response(currentCart());
+    if (url === '/api/addresses') return response({ items: [], defaultAddressId: null, selectedAddressId: null });
+    if (url === '/api/payments/methods') return response({ items: [] });
     if (url === '/api/cart/items' || url === `/api/cart/items/${itemId}`) {
       const body = JSON.parse(options.body);
       mutations.push({ url, options, body });
@@ -153,7 +155,8 @@ test('summary pluralizes counts, auto-updates totals optimistically, and rolls b
   expect(screen.getByLabelText('Quantity')).toHaveValue(1);
   expect(summary.getByText('Calculated at checkout')).toBeVisible();
   await user.click(summary.getByRole('button', { name: /Checkout/ }));
-  expect(await screen.findByText(/Checkout isn’t available yet/)).toBeVisible();
+  expect(await screen.findByRole('heading', { name: 'Checkout', level: 1 })).toBeVisible();
+  expect(screen.getByRole('button', { name: /Confirm order and pay/ })).toBeDisabled();
 });
 
 test('removal has an undo action that restores the selected variant and quantity', async () => {

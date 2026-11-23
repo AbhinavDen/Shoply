@@ -4,6 +4,8 @@ import helmet from "helmet";
 import healthRoutes from "./modules/health/health.routes.js";
 import authRoutes from "./modules/auth/auth.routes.js";
 import cartRoutes from "./modules/cart/cart.routes.js";
+import checkoutRoutes from "./modules/checkout/checkout.routes.js";
+import orderRoutes from "./modules/orders/order.routes.js";
 import locationRoutes from "./modules/locations/location.routes.js";
 import addressRoutes from "./modules/addresses/address.routes.js";
 import paymentRoutes from "./modules/payments/payment.routes.js";
@@ -27,6 +29,8 @@ app.use(cookieParser());
 app.use("/api/health", healthRoutes);
 app.use("/api/auth", authRoutes);
 app.use("/api/cart", cartRoutes);
+app.use("/api/checkout", checkoutRoutes);
+app.use("/api/orders", orderRoutes);
 app.use("/api/locations", locationRoutes);
 app.use("/api/addresses", addressRoutes);
 app.use("/api/payments", paymentRoutes);
@@ -41,6 +45,7 @@ app.use((error, _req, res, _next) => {
   res.status(status).json({
     message: status === 500 ? "Internal server error" : error.message,
     ...(error.fields && { fields: error.fields }),
+    ...(status < 500 && error.details && { details: error.details }),
   });
 });
 

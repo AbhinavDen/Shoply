@@ -3,4 +3,4 @@ export {
   categoryRoutes,
   adminProductRoutes,
 } from "./product.routes.js";
-export { getCartVariant } from './product.service.js';
+export { getCartVariant, lockCheckoutVariants, reserveStock, restoreStock, getOrderItemImages } from './product.service.js';

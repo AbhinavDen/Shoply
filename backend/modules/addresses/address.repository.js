@@ -30,6 +30,13 @@ export async function listAddresses(client, userId) {
   return rows;
 }
 
+export async function findAddress(client, userId, addressId, lock = false) {
+  const { rows } = await client.query(
+    `SELECT * FROM addresses WHERE user_id = $1 AND id = $2${lock ? ' FOR SHARE' : ''}`, [userId, addressId],
+  );
+  return rows[0];
+}
+
 // Save the complete preference state. The service decides which existing IDs to preserve.
 export async function savePreferences(client, userId, { defaultAddressId, selectedAddressId }) {
   const { rows } = await client.query(`INSERT INTO user_address_preferences

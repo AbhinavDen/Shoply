@@ -122,10 +122,12 @@ test('authentication against an isolated PostgreSQL schema', async (t) => {
     assert.equal((await patch(phone, { email: 'OTHER@example.com' })).status, 409);
     const saved = await patch(phone, { email: ' NEW@example.com ', phoneNumber: '+1 202 555 0123' });
     assert.equal(saved.status, 200);
-    assert.equal(saved.body.user.email, 'new@example.com');
+    assert.equal(saved.body.user.email, signup.email);
+    assert.equal(saved.body.user.pendingEmail, 'new@example.com');
     assert.equal(saved.body.user.phoneNumber, '+12025550123');
     assert.equal(saved.body.user.password_hash, undefined);
-    assert.equal((await pc.get('/api/auth/me')).body.user.email, 'new@example.com');
+    assert.equal((await pc.get('/api/auth/me')).body.user.email, signup.email);
+    assert.equal((await pc.get('/api/auth/me')).body.user.pendingEmail, 'new@example.com');
     assert.equal((await pool.query('SELECT email FROM users WHERE id = $1', [other.body.user.id])).rows[0].email, 'other@example.com');
     await patch(phone, { email: signup.email, phoneNumber: '+46701234567' });
   });

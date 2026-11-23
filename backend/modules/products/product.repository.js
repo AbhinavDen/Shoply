@@ -145,3 +145,41 @@ export async function findCartVariant(client, id) {
     FOR SHARE OF p, v, i`, [id]);
   return rows[0];
 }
+
+export async function lockCheckoutVariants(client, variantIds) {
+  // Inventory writes also update the parent via a trigger, so lock it exclusively.
+  // All checkouts lock parents, then variants, then inventory in UUID order.
+  await client.query(`SELECT id FROM products
+    WHERE id IN (SELECT product_id FROM product_variants WHERE id = ANY($1::uuid[]))
+    ORDER BY id FOR UPDATE`, [variantIds]);
+  await client.query(`SELECT id FROM product_variants
+    WHERE id = ANY($1::uuid[]) ORDER BY id FOR SHARE`, [variantIds]);
+  await client.query(`SELECT variant_id FROM inventory
+    WHERE variant_id = ANY($1::uuid[]) ORDER BY variant_id FOR UPDATE`, [variantIds]);
+}
+
+export async function decrementStock(client, variantId, quantity) {
+  const { rowCount } = await client.query(`UPDATE inventory
+    SET quantity = quantity - $2, updated_at = now()
+    WHERE variant_id = $1 AND quantity >= $2`, [variantId, quantity]);
+  return rowCount;
+}
+
+export async function incrementStock(client, variantId, quantity) {
+  const { rowCount } = await client.query(`UPDATE inventory
+    SET quantity = quantity + $2, updated_at = now()
+    WHERE variant_id = $1`, [variantId, quantity]);
+  return rowCount;
+}
+
+export async function findOrderItemImages(variantIds) {
+  const { rows } = await query(`SELECT v.id AS variant_id, im.storage_key, im.alt_text, im.width, im.height
+    FROM product_variants v
+    LEFT JOIN LATERAL (
+      SELECT storage_key, alt_text, width, height FROM product_images
+      WHERE product_id = v.product_id AND (variant_id IS NULL OR variant_id = v.id)
+      ORDER BY (variant_id IS NOT NULL) DESC, position, id LIMIT 1
+    ) im ON true
+    WHERE v.id = ANY($1::uuid[])`, [variantIds]);
+  return rows;
+}

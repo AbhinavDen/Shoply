@@ -26,6 +26,13 @@ export async function readItems(userId, run = query) {
   return rows;
 }
 
+export async function readVariantIds(client, userId) {
+  const { rows } = await client.query(`SELECT ci.product_variant_id
+    FROM carts c JOIN cart_items ci ON ci.cart_id = c.id
+    WHERE c.user_id = $1 ORDER BY ci.product_variant_id`, [userId]);
+  return rows.map((row) => row.product_variant_id);
+}
+
 // The upsert takes a row lock so changes to the same customer's cart serialize.
 export async function lockCart(client, userId) {
   const { rows } = await client.query(`INSERT INTO carts (id, user_id) VALUES ($1, $2)
@@ -45,4 +52,9 @@ export async function saveItem(client, cartId, variantId, quantity) {
 
 export async function removeItem(client, cartId, itemId) {
   await client.query('DELETE FROM cart_items WHERE cart_id = $1 AND id = $2', [cartId, itemId]);
+}
+
+export async function clearCart(client, userId) {
+  await client.query(`DELETE FROM cart_items
+    WHERE cart_id IN (SELECT id FROM carts WHERE user_id = $1)`, [userId]);
 }

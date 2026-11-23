@@ -1,5 +1,8 @@
 ﻿import { AccountProfile } from '../../features/account';
 
+import { useAuth } from '../../features/auth';
+
 export default function ProfilePage() {
-  return <AccountProfile />;
+  const { data: user } = useAuth();
+  return <AccountProfile key={user?.id} />;
 }

@@ -222,6 +222,16 @@ test("invalid credentials show a useful error and stay on the login page", async
   );
 });
 
+test('login links to the password recovery form', async () => {
+  window.history.replaceState({}, '', '/login');
+  render(<App />);
+  await screen.findByRole('heading', { name: 'Sign in' });
+  await userEvent.click(screen.getByRole('link', { name: 'Forgot password?' }));
+  expect(await screen.findByRole('heading', { name: 'Forgot password?' })).toBeVisible();
+  expect(window.location.pathname).toBe('/forgot-password');
+  expect(screen.getByRole('button', { name: 'Send reset link' })).toBeVisible();
+});
+
 test.each(["/login", "/login?next=%2F%2Fevil.example", "/login?next=%2Faccount", "/login?next=%2Faccount%2Fprofile"])("login defaults safely to the homepage from %s", async (path) => {
   window.history.replaceState({}, "", path);
   render(<App />);

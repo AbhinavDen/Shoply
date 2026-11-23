@@ -4,6 +4,12 @@ import * as repository from "./address.repository.js";
 
 const maxAddresses = 20;
 
+export async function getDeliveryAddress(userId, addressId, { client = pool, lock = false } = {}) {
+  const address = await repository.findAddress(client, userId, addressId, lock);
+  if (!address) throw httpError(404, 'Delivery address not found.');
+  return summarize([address]).items[0];
+}
+
 function summarize(rows, preferences) {
   return {
     items: rows.map((row) => ({
