@@ -57,18 +57,30 @@ function MobileMenu({ user, logout }) {
   </div>;
 }
 
-export function Header() {
+export function Header({ headerRef }) {
   const auth = useAuth();
   const logout = useLogout();
   const location = useLocation();
   const [scrolled, setScrolled] = useState(false);
+  const [hidden, setHidden] = useState(false);
   useEffect(() => {
-    const onScroll = () => setScrolled(window.scrollY > 8);
+    let previousY = Math.max(0, window.scrollY);
+    const onScroll = () => {
+      const currentY = Math.max(0, window.scrollY);
+      setScrolled(currentY > 8);
+      if (currentY <= 80) {
+        setHidden(false);
+        previousY = currentY;
+      } else if (Math.abs(currentY - previousY) >= 8) {
+        setHidden(currentY > previousY);
+        previousY = currentY;
+      }
+    };
     onScroll(); window.addEventListener('scroll', onScroll, { passive: true });
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
   const accountKey = `${location.key}-${auth.data?.id || 'guest'}`;
-  return <header className={`site-header${scrolled ? ' is-scrolled' : ''}`}>
+  return <header ref={headerRef} className={`site-header${scrolled ? ' is-scrolled' : ''}${hidden ? ' is-hidden' : ''}`}>
     <div className="announcement-bar">Demo store · Sandbox checkout · Test cards only</div>
     <Container className="header-inner">
       <Link className="wordmark" to="/" aria-label="Shoply home">shoply<span aria-hidden="true">✳</span></Link>

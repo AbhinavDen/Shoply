@@ -98,7 +98,7 @@
   grid-template-columns: 224px minmax(0, 1fr);
   align-items: start;
   gap: 24px;
-  scroll-margin-top: 220px;
+  scroll-margin-top: var(--header-offset);
 }
 
 .catalog-results {
@@ -108,12 +108,18 @@
 .filter-sidebar {
   position: sticky;
   top: var(--header-offset);
-  max-height: none;
-  overflow: visible;
+  max-height: calc(100dvh - var(--header-offset) - var(--space-4));
+  overflow-y: auto;
+  scrollbar-width: thin;
+  transition: top 200ms ease, max-height 200ms ease;
   background: var(--color-surface);
   border: 1px solid var(--color-border);
   border-radius: 10px;
   padding: 20px 16px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .filter-sidebar { transition: none; }
 }
 
 .filter-groups h2 {

@@ -63,7 +63,7 @@ export const deletePasswordResetToken = (userId, tokenHash) => query(
 
 export async function completePasswordReset(tokenHash, passwordHash) {
   return transaction(async (client) => {
-    const owner = await client.query(`SELECT users.id FROM users
+    const owner = await client.query(`SELECT users.id, users.email FROM users
       JOIN password_reset_tokens ON password_reset_tokens.user_id = users.id
       WHERE password_reset_tokens.token_hash = $1 FOR UPDATE OF users`, [tokenHash]);
     if (!owner.rowCount) return false;
@@ -75,7 +75,8 @@ export async function completePasswordReset(tokenHash, passwordHash) {
     if (!consumed.rowCount) return false;
     await client.query('UPDATE users SET password_hash = $2, updated_at = now() WHERE id = $1', [userId, passwordHash]);
     await client.query('DELETE FROM sessions WHERE user_id = $1', [userId]);
-    return true;
+    // return true; // Return the committed account's recipient for the security alert.
+    return { email: owner.rows[0].email };
   });
 }
 

@@ -11,5 +11,7 @@ router.use((_req, res, next) => {
 });
 router.post('/', requireAuth, protectMutation, controller.create);
 router.get('/', requireAuth, controller.list);
+router.get('/:orderId', requireAuth, controller.read);
+router.post('/:orderId/cancel', requireAuth, protectMutation, controller.cancel);
 
 export default router;

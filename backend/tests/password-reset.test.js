@@ -4,7 +4,7 @@ import { randomBytes, randomUUID, createHash } from 'node:crypto';
 import argon2 from 'argon2';
 import pg from 'pg';
 import request from 'supertest';
-import nodemailer from 'nodemailer';
+import { emailQueue } from '../shared/queues/email.queue.js';
 import { env } from '../config/env.js';
 import { validate } from '../modules/auth/auth.validation.js';
 
@@ -38,8 +38,7 @@ test('password reset is atomic, single-use and revokes existing sessions', async
   });
   await migrate();
   env.smtp = { host: 'smtp.example.com', port: 587, user: 'test', password: 'test-only', from: 'sender@example.com' };
-  const sendMail = t.mock.fn(async (message) => ({ accepted: [message.to], rejected: [] }));
-  t.mock.method(nodemailer, 'createTransport', () => ({ sendMail }));
+  const enqueue = t.mock.method(emailQueue, 'add', async () => ({ id: 'reset-test-job' }));
   t.mock.method(console, 'error', () => {});
   const { default: app } = await import('../app.js');
   const service = await import('../modules/auth/auth.service.js');
@@ -57,8 +56,9 @@ test('password reset is atomic, single-use and revokes existing sessions', async
   const tokenRow = async () => (await pool.query('SELECT * FROM password_reset_tokens WHERE user_id = $1', [ownerId])).rows[0];
   async function issueLink() {
     await service.requestPasswordReset('owner@example.com');
-    const mail = sendMail.mock.calls.at(-1).arguments[0];
-    return new URL(mail.text.match(/https?:\/\/\S+/)[0]).searchParams.get('token');
+    const [name, data] = enqueue.mock.calls.at(-1).arguments;
+    assert.equal(name, 'password-reset-email');
+    return new URL(data.resetUrl).searchParams.get('token');
   }
   t.beforeEach(async () => {
     passwordResetSubmitLimiter.resetKey('127.0.0.1');
@@ -72,6 +72,7 @@ test('password reset is atomic, single-use and revokes existing sessions', async
     await service.requestPasswordReset('other@example.com');
     const token = await issueLink();
     const result = await post({ token, password: newPassword }).expect(200);
+    assert.deepEqual(enqueue.mock.calls.at(-1).arguments, ['password-changed-email', { to: 'owner@example.com' }]);
     assert.deepEqual(result.body, { message: 'Your password has been reset. Sign in with your new password.' });
     assert.equal(result.headers['cache-control'], 'no-store');
     assert.match(result.headers['set-cookie'].join(';'), /shoply_session=;/);
@@ -86,7 +87,9 @@ test('password reset is atomic, single-use and revokes existing sessions', async
     assert.equal((await pool.query('SELECT 1 FROM password_reset_tokens WHERE user_id = $1', [other.user.id])).rowCount, 1);
     await assert.rejects(service.login({ email: 'owner@example.com', password: originalPassword }), { status: 401 });
     assert.equal((await service.login({ email: 'owner@example.com', password: newPassword })).user.id, ownerId);
+    const notifications = enqueue.mock.calls.filter((call) => call.arguments[0] === 'password-changed-email').length;
     await post({ token, password: originalPassword }).expect(400);
+    assert.equal(enqueue.mock.calls.filter((call) => call.arguments[0] === 'password-changed-email').length, notifications);
     assert.ok(await argon2.verify(await stored(), newPassword));
   });
 

@@ -8,11 +8,15 @@ const titles = { profile: 'Profile', security: 'Security', addresses: 'Addresses
 export function AccountLayout() {
   const { pathname } = useLocation();
   const title = titles[pathname.split('/').filter(Boolean).at(-1)];
+  const isTracking = /^\/account\/orders\/[^/]+\/track\/?$/.test(pathname);
+  const sectionCrumbs = isTracking
+    ? [{ label: 'Orders', to: '/account/orders' }, { label: 'Track order' }]
+    : title ? [{ label: title }] : [];
   return <main className="account-area container">
-    <Breadcrumbs items={[{ label: 'Home', to: '/' }, { label: 'Account', to: '/account' }, ...(title ? [{ label: title }] : [])]} />
+    <Breadcrumbs items={[{ label: 'Home', to: '/' }, { label: 'Account', to: '/account' }, ...sectionCrumbs]} />
     <div className="account-columns">
       <aside><p className="account-nav-title">My account</p><AccountSidebar /></aside>
-      <div className="account-content">{title === 'Profile' ? <Outlet /> : <section className="account-panel"><Outlet /></section>}</div>
+      <div className="account-content">{title === 'Profile' || isTracking ? <Outlet /> : <section className="account-panel"><Outlet /></section>}</div>
     </div>
   </main>;
 }

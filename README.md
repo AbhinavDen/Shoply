@@ -46,7 +46,7 @@ the Node client, while the Compose service publishes its host port using `REDIS_
 - `createProducerConnection()` is for code adding jobs during HTTP requests.
   It disables the offline command queue, allows one retry per pending request,
   and limits command and connection waits to five seconds.
-- `createWorkerConnection()` is for the future background worker. It uses
+- `createWorkerConnection()` is for the background email worker. It uses
   `maxRetriesPerRequest: null`, keeps the offline command queue enabled, and omits
   a command timeout so blocking queue commands can wait. Both clients reconnect
   with increasing delays capped at two seconds.
@@ -59,8 +59,114 @@ a generic role-specific message without connection credentials or job payloads.
 Run `npm run redis:check --workspace backend` to open each connection, wait for
 readiness, send `PING` and close both clients. This check has a ten-second overall
 deadline and exits nonzero on failure. It creates no jobs or queue data.
-No queue or worker has been created. Existing email flows still send directly
-through Nodemailer; the next step is a practice queue and producer script.
+
+### Shared email queue (first email-worker block)
+
+`backend/shared/queues/email.queue.js` defines the shared BullMQ queue named
+`email`. `getEmailQueue()` creates it using `createProducerConnection()` on the
+first call and reuses the same queue on subsequent calls within that Node process.
+Importing the module alone opens no Redis connection. Other processes use the
+same queue name, Redis instance and default BullMQ prefix to access the same jobs.
+
+`closeEmailQueue()` closes the BullMQ queue and disconnects its supplied Redis
+client. Call it during shutdown after producers have stopped adding jobs; it does
+not delete queued jobs. Queue errors log a generic message without email payloads.
+`emailQueue.add(name, data, options)` is a small lazy wrapper around
+`getEmailQueue().add(...)`, used by auth and replaced in tests to avoid enqueueing
+test emails into the development Redis queue.
+
+### Verification email worker (second block)
+
+Run `npm run worker:email --workspace backend` in a separate terminal. The worker
+uses `createWorkerConnection()` and listens to the shared `email` queue, processing
+one job at a time. It logs a readiness message after connecting to Redis.
+It uses the existing root `.env` Redis and SMTP settings; no new settings are needed.
+
+The worker supports four job types:
+
+```js
+// verification-email
+{ to: 'customer@example.com', verificationUrl: '<APP_ORIGIN>/verify-email?token=<64-character hex token>' }
+// password-reset-email
+{ to: 'customer@example.com', resetUrl: '<APP_ORIGIN>/reset-password?token=<64-character hex token>' }
+// password-changed-email
+{ to: 'customer@example.com' }
+// order-confirmation-email
+{ to: 'customer@example.com', orderId: '<order UUID>', currency: 'SEK', totalMinor: 24900,
+  items: [{ name: 'Cup', quantity: 2, unitPriceMinor: 12450 }] }
+```
+
+`backend/workers/email.processor.js` selects the handler by job name and validates
+the recipient and the link's origin, route and token format,
+then calls the existing Nodemailer `sendEmail()` helper. Token creation and
+validation remain in auth. Unsupported job names or invalid data fail without
+retrying; delivery errors are thrown so BullMQ can retry the job. Logs omit addresses,
+tokens and email contents.
+
+Ctrl+C (`SIGINT`) or `SIGTERM` stops fetching new jobs, waits for the active job,
+and closes the worker and Redis connections. Shutdown has a 30-second deadline.
+This follows BullMQ's [graceful shutdown](https://docs.bullmq.io/guide/workers/graceful-shutdown)
+behavior. SMTP acceptance marks a job completed; it does not guarantee inbox delivery.
+
+### Auth produces verification jobs (third block)
+
+Registration, verification resends and pending email changes now enqueue
+`verification-email` jobs from `sendVerification()`. Auth still generates the token
+and stores its hash in PostgreSQL; the recipient and verification link are stored
+in Redis for delivery. The previous direct-send code is commented out beside the
+queue call for comparison. Password-reset emails also use this queue, as described below.
+
+Keep Redis running and start `npm run worker:email --workspace backend` alongside
+the API. If the worker is stopped, accepted jobs wait in Redis until it starts.
+Successful resends return `{ "message": "Verification email queued. Check your inbox and spam folder shortly." }`.
+If queueing fails, auth removes that attempt's token and returns a sanitized 503
+for resends; signup and pending profile edits remain saved. A later SMTP failure
+marks the job failed and does not roll back the account or delete its token.
+Users can request another link after the existing one-minute cooldown.
+The API closes its producer queue during
+shutdown after HTTP requests finish.
+
+### Email retries and cleanup (fourth block)
+
+New email jobs use three total delivery attempts, with exponential backoff starting
+at 5000 ms: a five-second wait before the second attempt and ten seconds before the
+third. Invalid job names or payloads still fail once with `UnrecoverableError`.
+Successful jobs are removed immediately. Failed jobs use `removeOnFail` with
+`age: 86400` (seconds) and `count: 100`. Age cleanup is lazy, evaluated when another
+job fails; it is not an exact expiration timer. See BullMQ's
+[retry behavior](https://docs.bullmq.io/guide/retrying-failing-jobs) and
+[job cleanup](https://docs.bullmq.io/guide/queues/auto-removal-of-jobs).
+
+Restart the API to use these defaults for newly queued jobs. Existing jobs keep
+the options saved when they were added. No environment settings have changed.
+Run `node --import ./backend/tests/setup.js --test ./backend/tests/email.queue.test.js`
+with `TEST_EMAIL_REDIS=1` to exercise real retries and cleanup against Redis using
+an isolated queue prefix and mocked SMTP. This takes about 20 seconds because it
+uses the actual five- and ten-second retry delays.
+
+### Order confirmation and password security alerts
+
+New orders queue `order-confirmation-email` after the order, purchased-item
+snapshots, inventory reservation and cart changes commit. Checkout replays return
+the existing order without queueing another confirmation. The message includes
+the order ID, saved item names/quantities/prices, SEK total and a link to `/orders`.
+It says the order was awaiting payment at placement; it is not a payment receipt.
+
+Successful authenticated password changes and password resets queue
+`password-changed-email` after their transactions commit. It contains a security
+notice and the app's password-recovery link, never a password or reset token.
+Invalid, expired, reused or rolled-back changes do not generate alerts. The reset
+repository returns the affected email address instead of `true` on success so
+the recipient comes from the account locked during the transaction.
+
+These informational notifications use `shared/notifications.js`: queueing errors
+log a generic message and leave the completed action successful. This is best-effort
+enqueueing: an API crash between commit and enqueue, or Redis being unavailable,
+can lose an alert; no database outbox or replay mechanism is introduced here.
+Once enqueued, all four email types use the same worker, retry and cleanup policy.
+No schema changes, migrations or new environment variables are required. Restart
+the API and email worker after updating. Email-change and order-cancellation
+notifications are outside this change.
 
 ## SMTP email setup
 
@@ -74,7 +180,7 @@ backend services. It creates a reusable Nodemailer transporter on first use,
 requires encrypted SMTP (STARTTLS on port 587, immediate TLS on port 465), and
 returns sanitized 503 errors for missing configuration or delivery failures.
 SMTP acceptance does not guarantee inbox delivery. No email is sent at startup.
-The forgot-password endpoint uses this helper to send a plain-text reset email.
+The email worker uses this helper to send plain-text verification and password-reset emails.
 
 ### Password recovery
 
@@ -104,16 +210,23 @@ Otherwise, known and unknown accounts receive 200 with the same response:
 { "message": "If an account exists for this email, we will send a password reset link." }
 ```
 
-For an existing account, the service generates 32 random bytes, emails the hex token
+For an existing account, the service generates 32 random bytes, queues the hex token
 in a link under the configured `APP_ORIGIN`, and stores only its SHA-256 hash in
 `password_reset_tokens` with a 30-minute expiry. A database-enforced 60-second
 cooldown suppresses duplicate sends across IPs; later requests replace the previous
 token. Requesting a reset does not change the password or revoke sessions.
-SMTP failures log a generic message, remove the failed token by its hash, and retain
+Queueing failures log a generic message, remove the failed token by its hash, and retain
 the same HTTP confirmation to avoid exposing account existence through errors.
-Email is sent synchronously, so response timing can still differ; durable background
-delivery is deferred. Acceptance is not a guarantee of delivery to the inbox.
-Tests use isolated PostgreSQL schemas and mocked SMTP; they never send real emails.
+The `password-reset-email` job contains `{ to, resetUrl }` and is processed by the
+same email worker with the shared three-attempt retry and cleanup defaults. The
+previous direct-send code remains commented out in `auth.service.js`. Tokens are
+created and validated by auth, not by the worker. Once queued, SMTP failures are
+retried by the worker and do not delete the token; it expires after 30 minutes.
+The generic response does not claim successful delivery. Database and queue timing
+can still differ between known and unknown accounts. Acceptance is not a guarantee
+of delivery to the inbox. Run the worker alongside the API, and restart both after
+this change. Tests use isolated PostgreSQL schemas and mocked SMTP; they never
+send real emails. No new environment settings are required.
 
 `POST /api/auth/reset-password` accepts exactly:
 
@@ -178,8 +291,8 @@ No migrations, configuration changes or additional dependencies are needed.
 ## Email verification
 
 Run `npm run db:migrate` to apply `009_email_verification.sql`. Existing accounts
-start unverified; signup sends a verification email without blocking account creation
-if delivery fails. Login and browsing remain available while unverified. Checkout is
+start unverified; signup queues a verification email without undoing account creation
+if queueing fails. Run the email worker to send queued messages. Login and browsing remain available while unverified. Checkout is
 not implemented yet; its future backend must require a verified email.
 
 Public user responses include `emailVerified` (boolean) and `pendingEmail` (nullable).
@@ -194,13 +307,14 @@ The pending address can be replaced or cancelled. Phone verification remains def
 | `POST /api/auth/cancel-email-change` | `{}` | Session required |
 
 All three endpoints require allowed Origin, JSON content type and a CSRF header/cookie.
-Tokens contain 32 random bytes; only their SHA-256 hashes are stored, bound to a user
-and target email, with a 24-hour expiry. Resending replaces the previous token. A
+Tokens contain 32 random bytes; PostgreSQL stores only their SHA-256 hashes, bound
+to a user and target email, with a 24-hour expiry. Redis holds the full link in
+the email job so the worker can send it. Resending replaces the previous token. A
 per-account 60-second cooldown survives pending-target changes. Resends and email
 edits share a five-per-IP-per-hour limit; confirmation permits 20 attempts per IP per
 15 minutes. Rate limits return 429, malformed/expired/used tokens return 400,
 unauthenticated protected requests return 401, CSRF failures return 403, an email
-claimed before confirmation returns 409, and explicit resend delivery errors return 503.
+claimed before confirmation returns 409, and explicit resend queueing errors return 503.
 
 Links open `/verify-email?token=...`. Opening the page never consumes the token;
 the user explicitly selects Verify email to POST it. One transaction locks the user,
@@ -211,8 +325,21 @@ address preserves sessions and never signs in a visitor automatically. Confirmat
 returns only a message, never another account's user data or credentials.
 
 Tests run with `npm test --workspace backend`; its preload supplies dummy SMTP
-settings and a local transport so automatic signup emails cannot reach real inboxes.
-Provider interaction tests override that transport to exercise failures. No new
+settings, a local transport and a stub queue producer so tests cannot send real
+email or enqueue jobs in the development queue. The optional real-Redis test uses
+an isolated BullMQ prefix and mocked SMTP. Run it in PowerShell with:
+
+```powershell
+$env:TEST_EMAIL_REDIS = '1'
+try {
+  node --import ./backend/tests/setup.js --test ./backend/tests/email-verification.test.js
+} finally {
+  Remove-Item Env:TEST_EMAIL_REDIS
+}
+```
+
+Redis and PostgreSQL must be running. Provider interaction tests override the
+transport to exercise failures. No new
 dependencies or environment settings are required. Live Brevo delivery and inbox
 placement must be checked separately.
 
@@ -540,6 +667,13 @@ All POST and PUT requests require JSON, the exact configured `Origin`, the CSRF 
 Security measures include Helmet headers on API responses, a 16 KB JSON request limit (512 KB for authorized admin catalog writes), strict server-side field validation, parameterized SQL, generic login failures, and CSRF protection. Per-IP rate limits now cover login (20 requests / 15 minutes), registration (10 / hour), CSRF-token requests (120 / minute) and the combined products/categories API (180 / minute). Excess requests return JSON with status 429 and a `Retry-After` header. Limits use in-process storage for this single Express instance, reset on restart, and need shared storage or equivalent edge protection before scaling to multiple instances. Proxy trust is disabled; configure it precisely for the actual deployment rather than trusting arbitrary forwarded headers. Do not treat this local setup as a completed production deployment.
 
 ## Product catalog
+
+The backend product module separates storefront routes/controllers from
+`admin-product.routes.js`, `admin-product.controller.js`, and
+`admin-product.service.js`, following the admin orders structure. Shared product
+reads, SQL and response mapping remain reusable within the module; graph writes
+stay in `product.write.repository.js`. Admin authentication, role checks, CSRF,
+request limits, transactions and API response contracts are unchanged.
 
 The catalog supports database-backed browsing and admin creation/editing. Customer option selectors are rendered from API definitions, with variant-specific prices, availability and images. Missing combinations are shown as unavailable while other selections are preserved. Uploads, carts and checkout remain future increments; there is no public catalog mutation endpoint or simulated purchase button.
 
@@ -921,7 +1055,7 @@ flow without 3D Secure, automatic final-settlement monitoring or a refund worker
 SEK totals, current product photos, purchased item snapshots and actual order
 statuses. Search, date filters, pagination and the Not yet sent view use URL
 state. Paid orders link to their confirmation overview. Buy again, View
-transactions, Invoice, support, seller feedback and review controls are disabled
+transactions, Invoice, tracking and review controls are disabled
 placeholders labelled as coming soon; they do not send requests.
 
 `GET /api/orders` requires authentication, uses only the session user's ID and
@@ -932,3 +1066,295 @@ default `3` months), `tab` (`all` or `unsent`), and `page` (positive integer up 
 contain `{ orders, pagination: { page, limit: 20, total, totalPages } }`. Invalid
 filters or extra parameters return 400. No client-supplied user ID is accepted,
 and internal idempotency keys/hashes are not exposed.
+
+### Customer order cancellation
+
+Select Cancel order on an eligible unpaid, paid or confirmed order, confirm in the dialog, and wait for the
+server response. Successful cancellation navigates to
+`/account/orders/:orderId/cancelled`. This authenticated page fetches the saved
+order status on opening/refresh; it shows a different message if the order is not
+cancelled, and offers retry for loading errors. The dialog disables submission
+and dismissal while a cancellation is pending and keeps errors visible for retry.
+Order queries are invalidated after success or a payment conflict.
+
+`POST /api/orders/:orderId/cancel` requires a session, allowed Origin,
+`Content-Type: application/json`, CSRF cookie/header and the body `{}`. UUIDs are
+validated and normalized. Unexpected body fields return 400; missing/foreign
+orders return the same 404. For `pending_payment`, any payment attempt other than
+a definite decline blocks cancellation with 409. Paid or confirmed orders use the
+payment-reversal flow below. Shipped/delivered orders and uncertain payment
+charges return 409. The browser never submits a payment amount or provider ID.
+
+The transaction locks the owned order using `SELECT ... FOR UPDATE`, matching the
+lock used to claim payment attempts. A payments public service checks attempts
+using the same transaction. Shared cancellation logic updates the order, restores
+only un-cancelled purchased quantities in the existing inventory lock order, and
+marks item quantities cancelled. All changes roll back on failure. Repeated or
+concurrent cancellation of an already-cancelled owned order returns 200 without
+restoring stock twice. The server sets the reason to `customer_requested`.
+
+```json
+{ "order": { "id": "<order UUID>", "status": "cancelled" }, "message": "Your order has been cancelled." }
+```
+
+`GET /api/orders/:orderId` requires a session, returns `{ order }` using purchased
+snapshots, and returns 404 for missing/foreign orders. Both endpoints use
+`Cache-Control: no-store`. Existing automatic-expiry cancellation is preserved.
+Unpaid cancellation needs no provider reversal. The paid-order extension adds
+migration 013 described below; no new environment settings or cancellation emails
+are introduced.
+
+### Full paid-order cancellation (Phase 1)
+
+Apply `013_paid_order_cancellations.sql` with `npm run db:migrate` and restart the
+API. Braintree remains sandbox-only. The same `POST /api/orders/:orderId/cancel`
+and empty JSON body handle full paid-order cancellation. Individual-item
+cancellation and partial refunds are not implemented in this phase.
+
+1. `cancelOwnedOrder()` checks ownership and selects the unpaid or paid flow.
+2. `cancelPaidOwnedOrder()` locks the owned order in a short transaction. Only
+   paid/confirmed orders that have not shipped qualify. A payments public service
+   requires a successful recorded charge, matching order total/currency and an
+   existing provider transaction ID. The request is saved before contacting Braintree.
+3. `planPaymentReversal()` fetches and validates the sale's ID, original payment
+   attempt reference, amount, currency, merchant account and type. Authorized or
+   submitted-for-settlement sales use void. PayPal settlement-pending sales can
+   also use void. Settling/settled sales without existing refunds use full refund.
+   Unsupported, manually refunded or mismatched transactions require review.
+   These follow Braintree's [void](https://developer.paypal.com/braintree/docs/reference/request/transaction/void/node)
+   and [refund](https://developer.paypal.com/braintree/docs/reference/request/transaction/refund/node)
+   rules.
+4. `claimDispatch()` atomically changes requested to unknown and saves the action
+   before submission. Exactly one caller can dispatch; concurrent requests reuse
+   the recorded operation. No database transaction/row lock spans provider calls.
+5. `submitPaymentReversal()` uses the stored sale ID. Refund amount is the complete
+   charge in integer minor units, formatted for Braintree at the boundary. Refunds
+   carry the cancellation UUID as `orderId` for later correlation. This is a
+   lookup reference, not provider-side idempotency.
+6. A verified provider response is saved as accepted in its own database write.
+   `finalize()` then locks the order, restores its remaining purchased quantities,
+   marks the order/items cancelled and completes the cancellation record in one
+   transaction. Original order totals, purchased prices and the successful charge
+   record remain intact. The cancellation record documents the reversal separately.
+7. The browser invalidates order queries and opens the cancellation details page.
+   Voids show authorization-release wording. Refunds show "Refund submitted" and
+   explain that bank processing is still required.
+
+#### Database changes
+
+Migration 013 adds **one table**, `order_cancellations`, with:
+
+| Column | Meaning |
+| --- | --- |
+| `id` | Cancellation attempt UUID; also the refund correlation reference |
+| `order_id` / `payment_id` | Foreign keys linking the order and original charge |
+| `amount_minor` / `currency` | Server-derived full reversal amount; positive integer and SEK |
+| `action` | `void` or `refund`, initially NULL until dispatch |
+| `status` | `requested`, `unknown`, `accepted`, `completed`, or `failed` |
+| `provider_reversal_id` | Sale ID for a void, or the new credit transaction ID for a refund |
+| `provider_status` | Last verified provider status at reversal acceptance/rejection |
+| `created_at` / `updated_at` | Creation and latest state-update times |
+
+A partial unique index allows only one non-failed cancellation per order. Failed
+attempts remain as history; an explicit retry creates a new UUID. A second index
+supports loading the latest attempt. Checks reject invalid states/currencies,
+nonpositive amounts, missing actions for dispatched requests, and missing provider
+references for accepted/completed requests. Existing `orders`, `order_items`,
+`payments` and `inventory` schemas are unchanged.
+
+#### Uncertainty and recovery
+
+The API returns 200 after cancellation completes, 202 while the provider outcome
+is uncertain, and 409 after definite provider rejection or eligibility conflicts.
+A provider lookup failure before dispatch returns sanitized 503 and leaves the
+request safe to submit later. An ambiguous/malformed submit response or timeout
+leaves `unknown`: the order stays active and inventory stays reserved.
+
+On **Check cancellation status**, the same endpoint reconciles the existing
+operation using read-only Braintree calls. A void is recovered by finding the
+original sale in voided status. A refund is found by cancellation `orderId` and
+must match its original sale, amount, currency, merchant account and credit type.
+No/ambiguous matches never authorize another refund. If a crash occurs after the
+dispatch claim but before the request actually reaches Braintree, the outcome can
+remain unknown and needs manual review; this conservative behavior prevents
+duplicate refunds. There is no automatic reversal retry worker.
+
+If provider acceptance was recorded but inventory finalization fails, the request
+stays accepted. A later check retries only the local transaction. It does not
+reverse the payment again. Repeated checks of a completed cancellation return the
+saved result without another reversal or stock increment.
+
+`GET /api/orders/:orderId` includes an optional `cancellation` summary with ID,
+status, action, amountMinor, currency and providerStatus. It does not expose the
+provider reversal ID. The confirmation page reloads this state on refresh and
+offers checking/retrying when appropriate. Future fulfillment operations must
+coordinate with active cancellation records before shipping.
+
+Tests use isolated PostgreSQL schemas and mocked Braintree responses, including
+concurrency, provider rejection/timeouts, read-only recovery and inventory rollback.
+No real sandbox reversal has been performed by these tests. Final bank settlement
+and late refund settlement failures are not automatically monitored; completed
+means provider acceptance plus local cancellation, not confirmed receipt of funds.
+
+### Admin order management
+
+`/admin/orders` lists saved orders across customers. Search matches an order ID
+(including its displayed eight-character prefix), customer name or email. Order
+and payment status filters and pagination are stored in the URL. Results are
+newest first, with 20 orders per page. Each row links to `/admin/orders/:orderId`,
+which displays purchased item snapshots, totals, the saved delivery address,
+customer contact information, payment attempts and cancellation payment history.
+
+Both endpoints below require an authenticated admin session, return
+`Cache-Control: no-store`, and support only reads:
+
+- `GET /api/admin/orders?q=Alex&status=shipped&paymentStatus=succeeded&page=1`
+  returns `{ orders: [...], pagination: { page, limit: 20, total, totalPages } }`.
+  Each summary contains `id`, `status`, `currency`, `totalMinor`, `createdAt`,
+  `itemCount`, `paymentStatus`, and `customer: { id, firstName, lastName, email }`.
+- `GET /api/admin/orders/:orderId` returns `{ order }`, adding `subtotalMinor`,
+  `deliveryMinor`, `deliveryAddress`, `updatedAt`, `items`, `payments`, and
+  `reversals`, and `shipment`. Missing orders return 404; malformed IDs or filters return 400.
+  Guests receive 401 and customer accounts receive 403 on both endpoints.
+
+Order statuses: `pending_payment`, `paid`, `confirmed`, `shipped`, `delivered`,
+`cancelled`, `expired`. Payment statuses: `not_recorded`, `processing`, `succeeded`,
+`declined`, `unknown`, `refund_required`, `refunded`, `voided`. Both filters default
+to `all`; search is limited to 120 characters and pages to 1–10000. Literal `%`
+and `_` in searches do not act as SQL wildcards.
+
+Payment status reflects the latest saved attempt, overridden by a completed
+refund/void record. `refunded` is displayed as “Refund submitted”: this records
+provider acceptance, not receipt of funds by the customer. Provider credentials,
+transaction IDs, request hashes and idempotency keys are excluded from responses.
+These read endpoints do not contact payment providers or carriers.
+
+#### Mark an order as shipped
+
+Apply migrations with `npm run db:migrate`. Migration `014_order_shipments.sql`
+adds nullable `shipping_carrier`, `tracking_number`, `shipped_at`, and `shipped_by`
+fields to orders, with an all-or-none constraint and an actor foreign key.
+Historical shipped orders without saved shipment details remain readable.
+No new environment variables are required.
+
+The admin order detail page offers a carrier/tracking form for eligible orders.
+Submitting the form first opens a confirmation dialog; it does not send a mutation
+until the admin confirms. Saving disables repeat submission. Saved shipment details
+are shown after success. Later corrections use the separate audited endpoint below.
+
+```http
+POST /api/admin/orders/:orderId/ship
+Content-Type: application/json
+X-CSRF-Token: <session CSRF token>
+
+{"carrier":"PostNord","trackingNumber":"ABC123456789"}
+```
+
+An authenticated admin session, the allowed origin and valid CSRF token are
+required. The strict JSON body accepts only `carrier` (trimmed, 1–100 characters,
+no control/format characters) and `trackingNumber` (trimmed, 1–120 characters,
+letters/numbers with optional spaces, dots, underscores, slashes and hyphens).
+Tracking numbers must begin with a letter or number. Validation returns 400;
+authentication/authorization/CSRF failures return 401/403; missing orders return 404;
+ineligible or conflicting shipments return 409.
+
+The request follows `admin-order.routes.js` → `controller.ship()` →
+`validateOrderId()` / `validateShipment()` → `shipAdminOrder()` →
+`lockOrderForShipment()` → `hasBlockingCancellation()` →
+the payments module's public `assertPaymentAllowsShipment()` →
+`saveOrderShipment()`. The service holds the same order row lock as cancellation
+and payment finalization, inside one transaction. It allows only `paid` or
+`confirmed` orders with an identified successful saved payment matching the amount
+and currency. Any non-failed cancellation/reversal blocks shipping. No provider
+request is made. Status, carrier, tracking number, timestamp and the authenticated
+admin's ID are committed together. Shipping does not change stock or order totals.
+
+Success returns 200 with `{ order: { id, status, shipment: { carrier,
+trackingNumber, shippedAt, shippedBy } } }`. Identical retries return the original
+shipment and retain its date and actor, including if the saved status later becomes
+`delivered`. Different details cannot overwrite an existing shipment. Concurrent
+requests serialize on the order lock. If cancellation claims the order first,
+shipping is blocked; if shipping commits first, cancellation is rejected.
+
+Admin details include `shipment` with the actor ID. The existing owned customer
+order detail/history endpoints include only `{ carrier, trackingNumber, shippedAt }`
+(or `null`), never the actor ID. Track order displays these saved details and the
+recorded shipment date, highlights Shipped, and enables copying the number with
+accessible success/failure feedback. Before shipment details exist, the existing
+clearly labelled preview remains. There are no live carrier integrations, tracking
+lookups, polling, automatic delivery updates, estimates or shipment notifications.
+
+#### Correct saved shipment details
+
+Admins can edit a recorded shipment on a `shipped` or `delivered` order. The form
+requires a reason and previews previous/new values before sending a request:
+
+```http
+PATCH /api/admin/orders/:orderId/shipment
+Content-Type: application/json
+X-CSRF-Token: <session CSRF token>
+Idempotency-Key: <UUID retained for retries of this correction>
+
+{"carrier":"PostNord","trackingNumber":"CORRECT-123","reason":"Corrected a typing error","expectedVersion":1}
+```
+
+The carrier/tracking rules match initial shipping. The trimmed reason must contain
+1–500 characters; `expectedVersion` is a positive integer. Unexpected fields and
+missing/invalid retry keys return 400. Authentication, admin role and CSRF are
+enforced. Unknown orders return 404, unshipped orders or stale versions return
+409, and a request with no carrier/tracking change returns 400.
+
+Migration `015_shipment_corrections.sql` adds `shipment_version` (existing recorded
+shipments start at 1; unrecorded shipments at 0) and an append-only-through-the-API
+`shipment_corrections` table. `correctShipment()` validates the request and calls
+`correctAdminShipment()`, which locks the order, checks an existing retry record,
+validates eligibility/version, inserts the before/after audit record and updates
+the shipment in one transaction. Status, original `shipped_at`/`shipped_by`, stock,
+payments and totals remain unchanged. A correction preserves its admin identity,
+reason, timestamp and revision numbers. There are no correction edit/delete APIs.
+
+Success returns `{ order: { id, status, shipment }, correctionId }`. The admin
+shipment includes `version`; admin details include `shipmentCorrections` (latest
+50, newest first), with previous/new fields, reason, actor ID/name and date.
+Customer reads expose only the current public shipment details, never versions,
+reasons or staff identities. Track order automatically uses the corrected values
+on its next normal read; there is no polling or notification.
+
+Only one competing edit of a version can succeed. An identical request with the
+same key creates no duplicate history entry and returns the current shipment,
+even if a newer correction has since been saved; it never restores old values.
+Reusing a key with a different payload or actor returns 409. Network retries retain
+the same key; a version conflict offers reloading and reviewing a new correction.
+
+### Admin dashboard
+
+`/admin` is a responsive dashboard backed by `GET /api/admin/dashboard?days=30`.
+The endpoint requires an admin session and sends `Cache-Control: no-store`.
+Only `days=7`, `30` (default), or `90` is accepted; invalid/extra filters return 400.
+The selected period is stored in the page URL. Reads and manual refresh do not
+contact payment providers, carriers or any external analytics service.
+
+The API returns `{ period, orders, products, payments }`. `period` includes days,
+start/end timestamps and `timezone: 'Europe/Stockholm'`. Periods start at midnight
+in Stockholm, include today, and end at the reporting timestamp. The dashboard
+service composes public order, product and payment overview services; each module
+owns its queries. It adds no analytics tables or background jobs.
+
+- **Selected period:** order count, distinct purchasing customers, a zero-filled
+  daily order chart with an accessible data table, order-status distribution,
+  gross successful saved payment-attempt value (by attempt creation date), and
+  completed refund-request value (by completion update date).
+- **Current store totals:** active/draft/archived products and categories;
+  low-stock active variants (1–5 units) and out-of-stock active variants (0 units,
+  including missing inventory) on active products; orders ready to ship using the
+  same saved-payment and cancellation conditions as shipping; orders awaiting
+  payment; distinct orders with unknown/refund-review payments; pending
+  cancellation requests.
+- **Recent work:** latest five orders across all dates and up to five active
+  variant stock alerts, lowest stock first, with links to orders/products.
+
+Payment figures are saved records, not profit or bank settlement confirmation.
+Successful payments are gross before refunds/voids; refunds submitted do not prove
+receipt of funds by customers. There are no invented growth percentages or sample
+metrics in the production path. Loading, unavailable and empty-store states are
+distinct; failures never silently render zero totals.

@@ -5,6 +5,7 @@ import pg from 'pg';
 import request from 'supertest';
 import nodemailer from 'nodemailer';
 import { env } from '../config/env.js';
+import { emailQueue } from '../shared/queues/email.queue.js';
 
 test('email verification, resends and pending email changes use single-use database tokens', async (t) => {
   const schema = `verification_${randomBytes(8).toString('hex')}`;
@@ -22,6 +23,7 @@ test('email verification, resends and pending email changes use single-use datab
   await migrate();
   const send = t.mock.fn(async (message) => ({ accepted: [message.to], rejected: [] }));
   t.mock.method(nodemailer, 'createTransport', () => ({ sendMail: send }));
+  const enqueue = t.mock.method(emailQueue, 'add', async () => ({ id: 'verification-test-job' }));
   const logs = t.mock.method(console, 'error', () => {});
   const { default: app } = await import('../app.js');
   const service = await import('../modules/auth/auth.service.js');
@@ -32,7 +34,7 @@ test('email verification, resends and pending email changes use single-use datab
   let user;
   let serial = 0;
   const password = 'a long secure testing passphrase';
-  const tokenFromMail = () => new URL(send.mock.calls.at(-1).arguments[0].text.match(/https?:\/\/\S+/)[0]).searchParams.get('token');
+  const tokenFromMail = () => new URL(enqueue.mock.calls.at(-1).arguments[1].verificationUrl).searchParams.get('token');
   const post = (route, body = {}) => agent.post(`/api/auth/${route}`).set('Origin', env.appOrigin).set('X-CSRF-Token', csrf).send(body);
   const patch = (body) => agent.patch('/api/auth/me').set('Origin', env.appOrigin).set('X-CSRF-Token', csrf).send(body);
   const read = () => repository.findById(user.id);
@@ -49,14 +51,16 @@ test('email verification, resends and pending email changes use single-use datab
     user = result.body.user;
   });
 
-  await t.test('signup sends a 24-hour link; confirmation works signed out and does not create a session', async () => {
+  await t.test('signup queues a 24-hour link without sending SMTP; confirmation works signed out', async () => {
     assert.equal(user.emailVerified, false);
     assert.equal(user.pendingEmail, null);
     const token = tokenFromMail();
     assert.match(token, /^[a-f0-9]{64}$/);
-    const mail = send.mock.calls.at(-1).arguments[0];
+    const [jobName, mail] = enqueue.mock.calls.at(-1).arguments;
+    assert.equal(jobName, 'verification-email');
+    assert.equal(send.mock.callCount(), 0);
     assert.equal(mail.to, user.email);
-    const url = new URL(mail.text.match(/https?:\/\/\S+/)[0]);
+    const url = new URL(mail.verificationUrl);
     assert.equal(url.origin, env.appOrigin);
     assert.equal(url.pathname, '/verify-email');
     const stored = (await pool.query('SELECT * FROM email_verification_tokens WHERE user_id = $1', [user.id])).rows[0];
@@ -74,18 +78,19 @@ test('email verification, resends and pending email changes use single-use datab
 
   await t.test('resend cooldown and replacement prevent old link reuse', async () => {
     const previous = tokenFromMail();
-    const count = send.mock.callCount();
+    const count = enqueue.mock.callCount();
     await post('resend-verification').expect(429);
-    assert.equal(send.mock.callCount(), count);
+    assert.equal(enqueue.mock.callCount(), count);
     await advanceCooldown();
-    await post('resend-verification').expect(200);
+    const queued = await post('resend-verification').expect(200);
+    assert.equal(queued.body.message, 'Verification email queued. Check your inbox and spam folder shortly.');
     const replacement = tokenFromMail();
     assert.notEqual(replacement, previous);
     await post('verify-email', { token: previous }).expect(400);
     await post('verify-email', { token: replacement }).expect(200);
-    const before = send.mock.callCount();
+    const before = enqueue.mock.callCount();
     await post('resend-verification').expect(200);
-    assert.equal(send.mock.callCount(), before);
+    assert.equal(enqueue.mock.callCount(), before);
   });
 
   await t.test('invalid, expired, wrong-purpose and concurrent token submissions are safe', async () => {
@@ -113,7 +118,7 @@ test('email verification, resends and pending email changes use single-use datab
     assert.equal(result.body.user.email, user.email);
     assert.equal(result.body.user.pendingEmail, 'new-address@example.com');
     assert.equal(result.body.user.emailVerified, true);
-    assert.equal(send.mock.calls.at(-1).arguments[0].to, 'new-address@example.com');
+    assert.equal(enqueue.mock.calls.at(-1).arguments[1].to, 'new-address@example.com');
     await assert.rejects(service.login({ email: 'new-address@example.com', password }), { status: 401 });
     await post('verify-email', { token: tokenFromMail() }).expect(200);
     const changed = await read();
@@ -138,13 +143,13 @@ test('email verification, resends and pending email changes use single-use datab
     assert.equal((await read()).pending_email, null);
     await post('verify-email', { token: cancelledToken }).expect(400);
     await post('verify-email', { token: signupToken }).expect(400);
-    const before = send.mock.callCount();
+    const before = enqueue.mock.callCount();
     await patch({ email: 'replace@example.com' }).expect(200);
-    assert.equal(send.mock.callCount(), before);
+    assert.equal(enqueue.mock.callCount(), before);
     await post('resend-verification').expect(429);
     await advanceCooldown();
     await post('resend-verification').expect(200);
-    assert.equal(send.mock.calls.at(-1).arguments[0].to, 'replace@example.com');
+    assert.equal(enqueue.mock.calls.at(-1).arguments[1].to, 'replace@example.com');
   });
 
   await t.test('uniqueness is checked again when the new email is confirmed and failures roll back', async () => {
@@ -158,10 +163,11 @@ test('email verification, resends and pending email changes use single-use datab
     assert.equal((await pool.query('SELECT 1 FROM email_verification_tokens WHERE user_id = $1', [user.id])).rowCount, 1);
   });
 
-  await t.test('SMTP failure permits retry and does not undo signup or pending edits', async () => {
+  await t.test('queue failure permits retry and does not undo signup or pending edits', async () => {
     await advanceCooldown();
-    send.mock.mockImplementation(async () => { throw new Error('private provider details'); });
-    await post('resend-verification').expect(503);
+    enqueue.mock.mockImplementation(async () => { throw new Error('private Redis details'); });
+    const failed = await post('resend-verification').expect(503);
+    assert.equal(failed.body.message, 'Verification email could not be queued. Please try again later.');
     assert.equal((await pool.query('SELECT 1 FROM email_verification_tokens WHERE user_id = $1', [user.id])).rowCount, 0);
     await patch({ email: 'retry@example.com' }).expect(200);
     assert.equal((await read()).email, user.email);
@@ -170,8 +176,63 @@ test('email verification, resends and pending email changes use single-use datab
     assert.equal(registered.user.emailVerified, false);
     assert.ok(registered.token);
     assert.ok(logs.mock.callCount());
-    send.mock.mockImplementation(async (message) => ({ accepted: [message.to], rejected: [] }));
+    enqueue.mock.mockImplementation(async () => ({ id: 'verification-test-job' }));
     await post('resend-verification').expect(200);
+  });
+
+  await t.test('queued verification passes through real Redis to the email processor', {
+    skip: process.env.TEST_EMAIL_REDIS !== '1', timeout: 15_000,
+  }, async (t) => {
+    const { Queue, Worker } = await import('bullmq');
+    const { createProducerConnection, createWorkerConnection } = await import('../config/redis.js');
+    const { EMAIL_QUEUE_NAME } = await import('../shared/queues/email.queue.js');
+    const { processEmailJob } = await import('../workers/email.processor.js');
+    // Isolate test jobs from every development worker and queue.
+    const prefix = `verification-test-${randomUUID()}`;
+    const producer = createProducerConnection();
+    const consumer = createWorkerConnection();
+    const queue = new Queue(EMAIL_QUEUE_NAME, { connection: producer, prefix });
+    queue.on('error', () => {});
+    const worker = new Worker(EMAIL_QUEUE_NAME, processEmailJob, {
+      connection: consumer, prefix, autorun: false,
+    });
+    worker.on('error', () => {});
+    let running;
+    t.after(async () => {
+      try {
+        await worker.close();
+        await running;
+        await queue.obliterate({ force: true });
+        await queue.close();
+      } finally {
+        producer.disconnect();
+        consumer.disconnect();
+      }
+    });
+    await queue.waitUntilReady();
+    await worker.waitUntilReady();
+    t.mock.method(emailQueue, 'add', (...args) => queue.add(...args));
+    const before = send.mock.callCount();
+    await advanceCooldown();
+    await post('resend-verification').expect(200);
+    assert.equal(send.mock.callCount(), before);
+    const [job] = await queue.getWaiting();
+    assert.equal(job.name, 'verification-email');
+    assert.equal(job.data.to, user.email);
+    const token = new URL(job.data.verificationUrl).searchParams.get('token');
+    const delivered = new Promise((resolve, reject) => {
+      worker.once('completed', resolve);
+      worker.once('failed', () => reject(new Error('Test email delivery failed.')));
+      worker.once('error', () => reject(new Error('Test worker failed.')));
+    });
+    running = worker.run();
+    // The main loop settles only on shutdown; observe failures immediately.
+    running.catch(() => {});
+    await delivered;
+    assert.equal(await job.getState(), 'completed');
+    assert.equal(send.mock.callCount(), before + 1);
+    assert.equal(send.mock.calls.at(-1).arguments[0].to, user.email);
+    await post('verify-email', { token }).expect(200);
   });
 
   await t.test('CSRF, auth and IP limits protect sends and confirmation', async () => {

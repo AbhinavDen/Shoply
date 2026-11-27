@@ -3,7 +3,9 @@ import argon2 from 'argon2';
 import { SignJWT, jwtVerify, errors } from 'jose';
 import { env } from '../../config/env.js';
 import { httpError } from '../../shared/errors.js';
-import { sendEmail } from '../../shared/email.js';
+// import { sendEmail } from '../../shared/email.js'; // Previous direct delivery.
+import { emailQueue } from '../../shared/queues/email.queue.js';
+import { queueNotification } from '../../shared/notifications.js';
 import * as repository from './auth.repository.js';
 import { trySendVerification } from './email-verification.service.js';
 
@@ -68,14 +70,20 @@ export async function requestPasswordReset(email) {
   const resetUrl = new URL('/reset-password', env.appOrigin);
   resetUrl.searchParams.set('token', token);
   try {
-    await sendEmail({
+    // Previous direct delivery, kept for comparison:
+    // await sendEmail({
+    //   to: user.email,
+    //   subject: 'Reset your Shoply password',
+    //   text: `We received a request to reset your Shoply password.\n\n${resetUrl.href}\n\nThis link expires in 30 minutes. Only the most recent link can be used.\nIf you did not request this, you can ignore this email. Your password has not changed.`,
+    // });
+    await emailQueue.add('password-reset-email', {
       to: user.email,
-      subject: 'Reset your Shoply password',
-      text: `We received a request to reset your Shoply password.\n\n${resetUrl.href}\n\nThis link expires in 30 minutes. Only the most recent link can be used.\nIf you did not request this, you can ignore this email. Your password has not changed.`,
+      resetUrl: resetUrl.href,
     });
   } catch {
-    // Keep delivery failures from revealing whether this account exists.
-    console.error('Password reset email delivery failed.');
+    // Keep queueing failures from revealing whether this account exists.
+    // console.error('Password reset email delivery failed.');
+    console.error('Password reset email queueing failed.');
     try {
       // A failed older request must not delete a newer request's token.
       await repository.deletePasswordResetToken(user.id, tokenHash);
@@ -90,6 +98,7 @@ export async function resetPassword({ token, password }) {
   const passwordHash = await argon2.hash(password, hashOptions);
   const changed = await repository.completePasswordReset(tokenHash, passwordHash);
   if (!changed) throw httpError(400, 'This reset link is invalid or has expired. Please request a new one.');
+  await queueNotification('password-changed-email', { to: changed.email });
 }
 
 export async function changePassword(userId, sessionId, { currentPassword, newPassword }) {
@@ -103,6 +112,7 @@ export async function changePassword(userId, sessionId, { currentPassword, newPa
     userId, sessionId, expectedHash: user.password_hash, passwordHash, session,
   });
   if (!updated) throw httpError(401, 'Your session has expired. Please sign in again.');
+  await queueNotification('password-changed-email', { to: updated.email });
   return { user: publicUser(updated), token };
 }
 

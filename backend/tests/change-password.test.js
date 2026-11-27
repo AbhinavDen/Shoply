@@ -5,6 +5,7 @@ import pg from 'pg';
 import argon2 from 'argon2';
 import request from 'supertest';
 import { env } from '../config/env.js';
+import { emailQueue } from '../shared/queues/email.queue.js';
 import { validate } from '../modules/auth/auth.validation.js';
 
 const oldPassword = 'old secure testing passphrase';
@@ -34,6 +35,8 @@ test('authenticated password changes verify the old password and rotate sessions
     delete process.env.PGOPTIONS;
   });
   await migrate();
+  const enqueue = t.mock.method(emailQueue, 'add', async () => ({ id: 'password-alert' }));
+  t.beforeEach(() => enqueue.mock.resetCalls());
   const { default: app } = await import('../app.js');
   const service = await import('../modules/auth/auth.service.js');
   const repository = await import('../modules/auth/auth.repository.js');
@@ -100,6 +103,8 @@ test('authenticated password changes verify the old password and rotate sessions
     assert.ok(await argon2.verify((await repository.findById(id)).password_hash, newPassword));
     await assert.rejects(service.login({ email: 'owner@example.com', password: oldPassword }), { status: 401 });
     assert.equal((await service.login({ email: 'owner@example.com', password: newPassword })).user.id, id);
+    assert.equal(enqueue.mock.callCount(), 1);
+    assert.deepEqual(enqueue.mock.calls[0].arguments, ['password-changed-email', { to: 'owner@example.com' }]);
   });
 
   await t.test('a failure inserting the replacement session rolls back every change', async () => {
@@ -113,6 +118,7 @@ test('authenticated password changes verify the old password and rotate sessions
       assert.equal((await repository.findById(id)).password_hash, originalHash);
       assert.equal(await sessionCount(), 1);
       assert.equal(await resetCount(), 1);
+      assert.equal(enqueue.mock.callCount(), 0);
       await agent.get('/api/auth/me').expect(200);
     } finally {
       await pool.query('DROP TRIGGER reject_session_insert ON sessions');
@@ -143,5 +149,14 @@ test('authenticated password changes verify the old password and rotate sessions
     assert.ok(result.headers['retry-after']);
     assert.equal((await repository.findById(id)).password_hash, originalHash);
     await agent.get('/api/auth/me').expect(200);
+  });
+
+  await t.test('notification queue failure does not undo a committed password change', async (t) => {
+    t.mock.method(emailQueue, 'add', async () => { throw new Error('Test Redis failure'); });
+    const log = t.mock.method(console, 'error', () => {});
+    await post().expect(200);
+    assert.ok(await argon2.verify((await repository.findById(id)).password_hash, newPassword));
+    await agent.get('/api/auth/me').expect(200);
+    assert.deepEqual(log.mock.calls.at(-1).arguments, ['Notification could not be queued.']);
   });
 });

@@ -4,6 +4,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import pg from 'pg';
 import request from 'supertest';
 import { env } from '../config/env.js';
+import { emailQueue } from '../shared/queues/email.queue.js';
 import { validateCreateOrder } from '../modules/orders/order.validation.js';
 import { hashOrderRequest } from '../modules/orders/order.request.js';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -52,6 +53,15 @@ test('orders endpoint validates checkout and creates orders atomically', async (
     delete process.env.PGOPTIONS;
   });
   await migrate();
+  const committedNotifications = [];
+  const enqueue = t.mock.method(emailQueue, 'add', async (name, data) => {
+    if (name === 'order-confirmation-email') {
+      const saved = await pool.query('SELECT total_minor FROM orders WHERE id = $1', [data.orderId]);
+      committedNotifications.push({ data, totalMinor: saved.rows[0]?.total_minor });
+    }
+    return { id: 'test-notification' };
+  });
+  t.beforeEach(() => { enqueue.mock.resetCalls(); committedNotifications.length = 0; });
   const { default: app } = await import('../app.js');
   const customer = request.agent(app);
   const other = request.agent(app);
@@ -194,6 +204,7 @@ test('orders endpoint validates checkout and creates orders atomically', async (
     assert.equal((await pool.query('SELECT count(*) FROM order_items')).rows[0].count, '0');
     assert.deepEqual((await pool.query('SELECT * FROM cart_items ORDER BY id')).rows, cartBefore);
     assert.deepEqual((await pool.query('SELECT * FROM inventory')).rows, stockBefore);
+    assert.equal(enqueue.mock.callCount(), 0);
   });
 
   await t.test('valid checkout saves snapshots, reserves stock, clears only its cart and replays safely', async () => {
@@ -208,6 +219,11 @@ test('orders endpoint validates checkout and creates orders atomically', async (
     assert.equal(order.subtotalMinor, 34995);
     assert.equal(order.deliveryMinor, 0);
     assert.equal(order.totalMinor, 34995);
+    assert.equal(committedNotifications.length, 1);
+    assert.equal(committedNotifications[0].totalMinor, order.totalMinor);
+    assert.equal(committedNotifications[0].data.orderId, order.id);
+    assert.equal(committedNotifications[0].data.currency, 'SEK');
+    assert.deepEqual(committedNotifications[0].data.items, [{ name: 'Cup', quantity: 1, unitPriceMinor: 34995 }]);
     assert.equal(order.deliveryAddress.addressLine1, 'Testgatan 1');
     const { orderReservationMinutes } = await import('../modules/orders/order.constants.js');
     const expiry = Date.parse(order.expiresAt);
@@ -225,12 +241,29 @@ test('orders endpoint validates checkout and creates orders atomically', async (
     const replay = await post(customer, '/api/orders', body, key);
     assert.equal(replay.status, 200);
     assert.deepEqual(replay.body, result.body);
+    assert.equal(enqueue.mock.callCount(), 1);
     assert.equal((await pool.query('SELECT count(*) FROM orders')).rows[0].count, '1');
     assert.equal((await pool.query('SELECT count(*) FROM order_items')).rows[0].count, '1');
     assert.equal((await pool.query('SELECT quantity FROM inventory WHERE variant_id = $1', [variantId])).rows[0].quantity, 0);
 
     // Restore fixtures for the existing lock and replay scenarios below.
     await pool.query('DELETE FROM orders WHERE id = $1', [order.id]);
+    await pool.query('UPDATE inventory SET quantity = 1 WHERE variant_id = $1', [variantId]);
+    await pool.query(`INSERT INTO cart_items (id, cart_id, product_variant_id, quantity)
+      SELECT $1, id, $2, 1 FROM carts WHERE user_id = $3`, [itemIds[0], variantId, userIds[0]]);
+  });
+
+  await t.test('notification queue failure does not undo a committed order', async (t) => {
+    t.mock.method(emailQueue, 'add', async () => { throw new Error('Test Redis failure'); });
+    const log = t.mock.method(console, 'error', () => {});
+    const result = await post(customer, '/api/orders', body);
+    assert.equal(result.status, 200);
+    const orderId = result.body.order.id;
+    assert.equal((await pool.query('SELECT status FROM orders WHERE id = $1', [orderId])).rows[0].status, 'pending_payment');
+    assert.equal((await pool.query('SELECT quantity FROM inventory WHERE variant_id = $1', [variantId])).rows[0].quantity, 0);
+    assert.deepEqual(log.mock.calls.at(-1).arguments, ['Notification could not be queued.']);
+    // Restore the same fixtures used by the following lock scenarios.
+    await pool.query('DELETE FROM orders WHERE id = $1', [orderId]);
     await pool.query('UPDATE inventory SET quantity = 1 WHERE variant_id = $1', [variantId]);
     await pool.query(`INSERT INTO cart_items (id, cart_id, product_variant_id, quantity)
       SELECT $1, id, $2, 1 FROM carts WHERE user_id = $3`, [itemIds[0], variantId, userIds[0]]);
@@ -375,7 +408,7 @@ test('orders endpoint validates checkout and creates orders atomically', async (
     assert.deepEqual(result.body, { order: {
       id: orderId, status: 'pending_payment', currency: 'SEK',
       subtotalMinor: 34995, deliveryMinor: 0, totalMinor: 34995, deliveryAddress,
-      expiresAt, createdAt, updatedAt: createdAt,
+      expiresAt, createdAt, updatedAt: createdAt, shipment: null,
       items: [{ id: orderItemId, variantId, name: 'Original cup', sku: 'ORIGINAL-CUP',
         options: { Color: 'White' }, quantity: 1, cancelledQuantity: 0, unitPriceMinor: 34995 }],
     } });

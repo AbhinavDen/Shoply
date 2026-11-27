@@ -11,6 +11,7 @@
     "admin:promote": "node scripts/promote-admin.js",
     "payments:check": "node --use-system-ca scripts/check-braintree.js",
     "redis:check": "node --use-system-ca scripts/check-redis.js",
+    "worker:email": "node --use-system-ca workers/run-email-worker.js",
     "seed": "node scripts/seed-products.js"
   },
   "dependencies": {

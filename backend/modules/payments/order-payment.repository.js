@@ -1,6 +1,19 @@
 import { randomUUID } from 'node:crypto';
 import { pool } from '../../db/db.js';
 
+export async function findPaymentById(id) {
+  const { rows } = await pool.query('SELECT * FROM payments WHERE id = $1', [id]);
+  return rows[0];
+}
+
+export async function readPaymentOverview({ startAt, endAt }) {
+  const { rows: [data] } = await pool.query(`SELECT
+    COALESCE(sum(amount_minor) FILTER (WHERE status = 'succeeded' AND created_at >= $1 AND created_at <= $2), 0)::bigint AS gross,
+    count(DISTINCT order_id) FILTER (WHERE status IN ('unknown', 'refund_required'))::integer AS needs_review
+    FROM payments`, [startAt, endAt]);
+  return data;
+}
+
 export async function findAttempt(orderId, key, database = pool) {
   const { rows } = await database.query(`SELECT * FROM payments
     WHERE order_id = $1 AND idempotency_key = $2`, [orderId, key]);

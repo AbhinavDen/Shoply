@@ -8,6 +8,20 @@ const createOrderSchema = z.object({
 
 const idempotencyKeySchema = z.uuid().transform((value) => value.toLowerCase());
 
+export function validateOrderId(value) {
+  const result = idempotencyKeySchema.safeParse(value);
+  if (!result.success) throw httpError(400, 'Provide a valid order ID.');
+  return result.data;
+}
+
+export function validateCancelOrder(orderId, body) {
+  const id = validateOrderId(orderId);
+  if (!z.object({}).strict().safeParse(body).success) {
+    throw httpError(400, 'Cancellation requires an empty JSON object.');
+  }
+  return id;
+}
+
 export function validateCreateOrder(body, idempotencyKey) {
   const key = idempotencyKeySchema.safeParse(idempotencyKey);
   if (!key.success) {

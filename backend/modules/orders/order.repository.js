@@ -1,6 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { query } from '../../db/db.js';
 
+export async function readOrderEmailRecipient(client, userId) {
+  const { rows: [user] } = await client.query('SELECT email FROM users WHERE id = $1', [userId]);
+  return user.email;
+}
+
 export async function insertOrder(client, userId, input) {
   const { currency, subtotalMinor, deliveryMinor, totalMinor, deliveryAddress,
     idempotencyKey, requestHash, expiresAt } = input;
@@ -31,7 +36,8 @@ export async function insertOrderItems(client, orderId, items) {
 export async function findOrderByIdempotencyKey(userId, idempotencyKey, run = query) {
   const { rows } = await run(`
     SELECT id, status, currency, subtotal_minor, delivery_minor, total_minor,
-      delivery_address, request_hash, expires_at, created_at, updated_at
+      delivery_address, request_hash, expires_at, created_at, updated_at,
+      shipping_carrier, tracking_number, shipped_at
     FROM orders WHERE user_id = $1 AND idempotency_key = $2`, [userId, idempotencyKey]);
   return rows[0];
 }
@@ -48,6 +54,14 @@ export async function cancelPendingOrder(client, orderId, reason) {
   const { rows } = await client.query(`UPDATE orders
     SET status = 'cancelled', cancel_reason = $2, updated_at = now()
     WHERE id = $1 AND status = 'pending_payment' RETURNING id`, [orderId, reason]);
+  return rows[0];
+}
+
+export async function lockOwnedOrderForCancellation(client, userId, orderId) {
+  const { rows } = await client.query(
+    'SELECT id, status, total_minor, currency FROM orders WHERE id = $1 AND user_id = $2 FOR UPDATE',
+    [orderId, userId],
+  );
   return rows[0];
 }
 
@@ -95,7 +109,7 @@ export async function listOrders(userId, { q, period, tab, page }) {
   const term = `%${q.replace(/[\\%_]/g, '\\$&')}%`;
   const { rows } = await query(`WITH matching AS (
     SELECT id, status, currency, subtotal_minor, delivery_minor, total_minor,
-      delivery_address, created_at, expires_at FROM orders o
+      delivery_address, created_at, expires_at, shipping_carrier, tracking_number, shipped_at FROM orders o
     WHERE user_id = $1
       AND ($2::integer IS NULL OR created_at >= now() - make_interval(months => $2::integer))
       AND ($3 = 'all' OR status IN ('pending_payment', 'paid', 'confirmed'))

@@ -23,7 +23,7 @@ beforeEach(() => {
     }
     if (url === '/api/auth/me') return user ? response({ user }) : response({ message: 'Sign in' }, 401);
     if (url === '/api/auth/csrf') return response({ csrfToken: 'test-csrf' });
-    if (url === '/api/auth/resend-verification') return response({ message: 'Verification email sent. Check your inbox and spam folder.' });
+    if (url === '/api/auth/resend-verification') return response({ message: 'Verification email queued. Check your inbox and spam folder shortly.' });
     if (url === '/api/auth/cancel-email-change') { user = { ...user, pendingEmail: null }; return response({ user }); }
     if (url === '/api/auth/logout' || url === '/api/auth/logout-all') { user = null; return response({ message: 'Signed out.' }); }
     if (url === '/api/categories') return response({ items: [] });
@@ -119,7 +119,7 @@ test('missing values offer Add actions, international phones validate and cancel
 test('Verify sends an email without falsely marking the address verified', async () => {
   render(<App />);
   await userEvent.click(await screen.findByRole('button', { name: 'Verify' }));
-  expect(await screen.findByText(/Verification email sent/)).toBeVisible();
+  expect(await screen.findByText(/Verification email queued/)).toBeVisible();
   expect(screen.getAllByText('Unverified')).toHaveLength(2);
   expect(calls.filter(({ url }) => url === '/api/auth/resend-verification')).toHaveLength(1);
 });

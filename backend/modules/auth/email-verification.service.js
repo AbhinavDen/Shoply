@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { env } from '../../config/env.js';
-import { sendEmail } from '../../shared/email.js';
+// import { sendEmail } from '../../shared/email.js'; // Previous direct delivery.
+import { emailQueue } from '../../shared/queues/email.queue.js';
 import { httpError } from '../../shared/errors.js';
 import * as repository from './auth.repository.js';
 
@@ -13,21 +14,27 @@ export async function sendVerification(userId) {
   const url = new URL('/verify-email', env.appOrigin);
   url.searchParams.set('token', token);
   try {
-    await sendEmail({
-      to: result.email, subject: 'Verify your Shoply email',
-      text: `Confirm your email address for Shoply:\n\n${url.href}\n\nThis link expires in 24 hours. Only the most recent link can be used.\nIf you did not request this, ignore this email.`,
+    // Previous direct delivery, kept for comparison with background delivery:
+    // await sendEmail({
+    //   to: result.email, subject: 'Verify your Shoply email',
+    //   text: `Confirm your email address for Shoply:\n\n${url.href}\n\nThis link expires in 24 hours. Only the most recent link can be used.\nIf you did not request this, ignore this email.`,
+    // });
+    await emailQueue.add('verification-email', {
+      to: result.email,
+      verificationUrl: url.href,
     });
   } catch {
     try { await repository.deleteEmailVerificationToken(userId, tokenHash); }
     catch { console.error('Email verification token cleanup failed.'); }
-    throw httpError(503, 'Verification email could not be sent. Please try again later.');
+    throw httpError(503, 'Verification email could not be queued. Please try again later.');
   }
-  return { message: 'Verification email sent. Check your inbox and spam folder.' };
+  // return { message: 'Verification email sent. Check your inbox and spam folder.' };
+  return { message: 'Verification email queued. Check your inbox and spam folder shortly.' };
 }
 
 export async function trySendVerification(userId) {
   try { await sendVerification(userId); }
-  catch (error) { if (error.status !== 429) console.error('Email verification delivery failed.'); }
+  catch (error) { if (error.status !== 429) console.error('Email verification queueing failed.'); }
 }
 
 export async function verifyEmail(token) {

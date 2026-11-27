@@ -8,6 +8,7 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import App from "../src/app/App";
+import { dashboardFixture } from './fixtures/dashboard';
 
 const customer = {
   id: "test-user",
@@ -50,6 +51,7 @@ beforeEach(() => {
           : response({ message: "Sign in" }, 401);
       }
       if (url === "/api/categories") return response({ items: [] });
+      if (url.startsWith('/api/admin/dashboard?')) return response(dashboardFixture());
       if (url === "/api/cart") return response({ items: [], itemCount: 0, subtotalMinor: 0, currency: 'SEK' });
       if (url.startsWith("/api/products?"))
         return response({

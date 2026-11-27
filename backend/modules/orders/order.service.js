@@ -3,8 +3,13 @@ import { clearCart, getCartForCheckout, lockCartForCheckout } from '../cart/inde
 import { reserveStock, restoreStock, getOrderItemImages } from '../products/index.js';
 import { pool } from '../../db/db.js';
 import { httpError } from '../../shared/errors.js';
+import { queueNotification } from '../../shared/notifications.js';
 import * as repository from './order.repository.js';
 import { orderReservationMinutes } from './order.constants.js';
+import { hasBlockingPaymentAttempt } from '../payments/index.js';
+import { findCancellation } from './cancellation.repository.js';
+import { cancelPaidOwnedOrder, cancellationSummary } from './paid-cancellation.service.js';
+import { shipmentSummary } from './order-shipment.js';
 
 export async function createOrder(userId, input) {
   const { addressId, expectedTotalMinor, idempotencyKey, requestHash } = input;
@@ -54,7 +59,15 @@ export async function createOrder(userId, input) {
     const result = await replayOrder(order, requestHash, run);
     await reserveStock(client, cart.items);
     await clearCart(client, userId);
+    const to = await repository.readOrderEmailRecipient(client, userId);
     await run('COMMIT');
+    // Only the request that creates the order sends this, never idempotency replays.
+    await queueNotification('order-confirmation-email', {
+      to, orderId: order.id, currency: order.currency, totalMinor: order.total_minor,
+      items: result.order.items.map((item) => ({
+        name: item.name, quantity: item.quantity, unitPriceMinor: item.unitPriceMinor,
+      })),
+    });
     return result;
   } catch (error) {
     try {
@@ -79,6 +92,7 @@ export async function listOrders(userId, filters) {
       id: order.id, status: order.status, currency: order.currency,
       subtotalMinor: order.subtotal_minor, deliveryMinor: order.delivery_minor, totalMinor: order.total_minor,
       deliveryAddress: order.delivery_address, createdAt: order.created_at, expiresAt: order.expires_at,
+      shipment: shipmentSummary(order),
       items: order.items.map((item) => ({
         id: item.id, name: item.product_name, sku: item.sku, options: item.options,
         quantity: item.quantity, unitPriceMinor: item.unit_price_minor,
@@ -98,25 +112,62 @@ export async function cancelOrderAndRelease(orderId, reason) {
   let releaseError;
   try {
     await client.query('BEGIN');
-    const cancelled = await repository.cancelPendingOrder(client, orderId, reason.trim());
-    if (!cancelled) {
-      await client.query('COMMIT');
-      return { cancelled: false };
-    }
-    const items = await repository.readOrderItems(orderId, client.query.bind(client));
-    // Restore only the quantity not already cancelled in the stored snapshot.
-    await restoreStock(client, items
-      .filter((item) => item.quantity > item.cancelled_quantity)
-      .map((item) => ({ variantId: item.product_variant_id, quantity: item.quantity - item.cancelled_quantity })));
-    await repository.markOrderItemsCancelled(client, orderId);
+    const cancelled = await cancelInTransaction(client, orderId, reason.trim());
     await client.query('COMMIT');
-    return { cancelled: true };
+    return { cancelled };
   } catch (error) {
     try {
       await client.query('ROLLBACK');
     } catch (rollbackError) {
       releaseError = rollbackError;
     }
+    throw error;
+  } finally {
+    client.release(releaseError);
+  }
+}
+
+async function cancelInTransaction(client, orderId, reason) {
+  const cancelled = await repository.cancelPendingOrder(client, orderId, reason);
+  if (!cancelled) return false;
+  const items = await repository.readOrderItems(orderId, client.query.bind(client));
+  // Restore only un-cancelled purchased quantities, using the existing lock order.
+  await restoreStock(client, items
+    .filter((item) => item.quantity > item.cancelled_quantity)
+    .map((item) => ({ variantId: item.product_variant_id, quantity: item.quantity - item.cancelled_quantity })));
+  await repository.markOrderItemsCancelled(client, orderId);
+  return true;
+}
+
+export async function cancelOwnedOrder(userId, orderId) {
+  const order = await repository.findOwnedOrder(userId, orderId);
+  if (!order) throw httpError(404, 'Order not found.');
+  if (['paid', 'confirmed'].includes(order.status) || await findCancellation(orderId)) {
+    return cancelPaidOwnedOrder(userId, orderId);
+  }
+  return cancelUnpaidOwnedOrder(userId, orderId);
+}
+
+async function cancelUnpaidOwnedOrder(userId, orderId) {
+  const client = await pool.connect();
+  let releaseError;
+  try {
+    await client.query('BEGIN');
+    const order = await repository.lockOwnedOrderForCancellation(client, userId, orderId);
+    if (!order) throw httpError(404, 'Order not found.');
+    if (order.status !== 'cancelled') {
+      if (order.status !== 'pending_payment') {
+        throw httpError(409, 'Only unpaid orders can be cancelled.');
+      }
+      if (await hasBlockingPaymentAttempt(client, orderId)) {
+        throw httpError(409, 'Payment is processing or needs confirmation. Check payment status before cancelling.');
+      }
+      await cancelInTransaction(client, orderId, 'customer_requested');
+    }
+    await client.query('COMMIT');
+    return { order: { id: orderId, status: 'cancelled' }, message: 'Your order has been cancelled.' };
+  } catch (error) {
+    try { await client.query('ROLLBACK'); } catch (rollbackError) { releaseError = rollbackError; }
     throw error;
   } finally {
     client.release(releaseError);
@@ -158,7 +209,10 @@ export async function markOrderPaidInTransaction(client, orderId) {
 export async function getOwnedOrder(userId, orderId) {
   const order = await repository.findOwnedOrder(userId, orderId);
   if (!order) throw httpError(404, 'Order not found.');
-  return replayOrder(order, order.request_hash);
+  const result = await replayOrder(order, order.request_hash);
+  const cancellation = await findCancellation(orderId);
+  if (cancellation) result.cancellation = cancellationSummary(cancellation);
+  return result;
 }
 
 export async function lockOrderForPaymentAttempt(client, userId, orderId) {
@@ -193,6 +247,7 @@ async function replayOrder(existing, requestHash, run) {
     subtotalMinor: existing.subtotal_minor, deliveryMinor: existing.delivery_minor,
     totalMinor: existing.total_minor, deliveryAddress: existing.delivery_address,
     expiresAt: existing.expires_at, createdAt: existing.created_at, updatedAt: existing.updated_at,
+    shipment: shipmentSummary(existing),
     items: items.map((item) => ({
       id: item.id, variantId: item.product_variant_id, name: item.product_name,
       sku: item.sku, options: item.options, quantity: item.quantity,
