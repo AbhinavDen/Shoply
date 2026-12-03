@@ -25,8 +25,20 @@ test('gallery thumbnails select photos and the zoom dialog dismisses with Escape
     await user.click(screen.getByRole('button', { name: 'Zoom photo of Cup' }));
     const dialog = screen.getByRole('dialog', { name: 'Cup enlarged photo' });
     expect(within(dialog).getByRole('img', { name: 'Side of cup' })).toBeVisible();
+    const zoomIn = within(dialog).getByRole('button', { name: 'Zoom in', exact: true });
+    await user.click(zoomIn);
+    expect(within(dialog).getByRole('button', { name: 'Zoom out', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    expect(within(dialog).getByRole('region', { name: 'Enlarged product photo' })).toHaveAttribute('tabindex', '0');
+    const zoomPhoto = within(dialog).getByRole('button', { name: 'Zoom out photo of Cup' });
+    expect(zoomPhoto).toHaveClass('is-zoomed');
+    await user.click(zoomPhoto);
+    expect(within(dialog).getByRole('button', { name: 'Zoom in photo of Cup' })).not.toHaveClass('is-zoomed');
+    await user.click(within(dialog).getByRole('button', { name: 'Zoom in', exact: true }));
     fireEvent(dialog, new Event('cancel', { cancelable: true }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Zoom photo of Cup' })).toHaveFocus();
+    await user.click(screen.getByRole('button', { name: 'Zoom photo of Cup' }));
+    expect(within(screen.getByRole('dialog')).getByRole('button', { name: 'Zoom in', exact: true })).toHaveAttribute('aria-pressed', 'false');
   } finally {
     view?.unmount();
     if (show) Object.defineProperty(prototype, 'showModal', show); else delete prototype.showModal;

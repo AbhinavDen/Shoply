@@ -8,6 +8,7 @@ const items = [
   { path: 'addresses', label: 'Addresses', icon: 'pin' },
   { path: 'payment-methods', label: 'Payment methods', icon: 'card' },
   { path: 'orders', label: 'Orders', icon: 'bag' },
+  { path: 'reviews', label: 'My reviews', icon: 'review' },
 ];
 
 export function AccountSidebar() {

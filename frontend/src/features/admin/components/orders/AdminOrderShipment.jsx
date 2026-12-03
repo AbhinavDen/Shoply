@@ -5,6 +5,7 @@ import { Modal } from '../../../../components/ui/Modal';
 import { useShipOrder } from '../../hooks/useShipOrder';
 import { orderDate, orderReference } from '../../utils/adminOrders';
 import { ShipmentCorrection } from './ShipmentCorrection';
+import { AdminOrderDelivery } from './AdminOrderDelivery';
 
 export function AdminOrderShipment({ order }) {
   const ship = useShipOrder();
@@ -47,6 +48,7 @@ export function AdminOrderShipment({ order }) {
       <dl className="admin-order-shipment-details"><div><dt>Carrier</dt><dd>{order.shipment.carrier}</dd></div><div><dt>Tracking number</dt><dd>{order.shipment.trackingNumber}</dd></div><div><dt>Shipped</dt><dd><time dateTime={order.shipment.shippedAt}>{orderDate(order.shipment.shippedAt)}</time></dd></div></dl>
       <p className="admin-order-note">These saved details are visible to the customer.</p>
       <ShipmentCorrection order={order} />
+      <AdminOrderDelivery order={order} />
     </> : eligible ? <form className="admin-shipment-form" onSubmit={reviewShipment}>
       <p className="admin-order-note">Enter the shipment details after handing this order to the carrier.</p>
       <label htmlFor="shipment-carrier">Carrier</label><input className="ui-input" id="shipment-carrier" value={carrier} onChange={(event) => setCarrier(event.target.value)} required maxLength={100} placeholder="e.g. PostNord" />

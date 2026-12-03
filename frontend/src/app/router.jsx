@@ -15,6 +15,10 @@ import TrackOrderPage from '../pages/account/TrackOrderPage';
 import NotFoundPage from "../pages/NotFoundPage";
 
 const AuthPage = lazy(() => import("../pages/AuthPage"));
+const MyReviewsPage = lazy(() => import('../pages/account/MyReviewsPage'));
+const AdminReviewsPage = lazy(() => import('../pages/admin/AdminReviewsPage'));
+const AdminUsersPage = lazy(() => import('../pages/admin/AdminUsersPage'));
+const AdminUserDetailsPage = lazy(() => import('../pages/admin/AdminUserDetailsPage'));
 const PasswordRecoveryPage = lazy(() => import('../pages/PasswordRecoveryPage'));
 const VerifyEmailPage = lazy(() => import('../pages/VerifyEmailPage'));
 const ProductsPage = lazy(() => import("../pages/ProductsPage"));
@@ -71,6 +75,7 @@ export function AppRoutes({ loadingFallback }) {
           <Route path="addresses" element={<AddressesPage />} />
           <Route path="payment-methods" element={<PaymentMethodsPage />} />
           <Route path="orders" element={<OrdersPage />} />
+          <Route path="reviews" element={<MyReviewsPage />} />
           <Route path="orders/:orderId/cancelled" element={<OrderCancelledPage />} />
           <Route path="orders/:orderId/track" element={<TrackOrderPage />} />
           <Route path="*" element={<NotFoundPage />} />
@@ -88,7 +93,10 @@ export function AppRoutes({ loadingFallback }) {
         }
       >
         <Route index element={<AdminDashboardPage />} />
+        <Route path="users" element={<AdminUsersPage />} />
+        <Route path="users/:userId" element={<AdminUserDetailsPage />} />
         <Route path="orders" element={<AdminOrdersPage />} />
+        <Route path="reviews" element={<AdminReviewsPage />} />
         <Route path="orders/:orderId" element={<AdminOrderDetailsPage />} />
         <Route path="products" element={<AdminProductsPage />} />
         <Route path="products/new" element={<AdminProductEditorPage />} />

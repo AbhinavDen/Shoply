@@ -53,6 +53,10 @@ export function AdminSidebar({ onNavigate }) {
             Orders
           </span>
         </NavLink>
+        <NavLink to="/admin/users" onClick={onNavigate} aria-label="Users" title="Users">
+          <Icon name="user" /><span className="admin-nav-label" aria-hidden="true">Users</span>
+        </NavLink>
+        <NavLink to="/admin/reviews" onClick={onNavigate} aria-label="Reviews" title="Reviews"><Icon name="review" /><span className="admin-nav-label" aria-hidden="true">Reviews</span></NavLink>
         <Link
           className="admin-shop-link"
           to="/"

@@ -93,6 +93,28 @@ test('admin corrections and dashboard use real records with safe access and conc
       assert.equal(new Intl.DateTimeFormat('sv-SE', { timeZone: body.period.timezone, hour: '2-digit', minute: '2-digit' }).format(new Date(body.period.startAt)), '00:00');
     }
   });
+  await t.test('stock watch caps each group independently so low stock is never hidden', async () => {
+    const { rows: [product] } = await pool.query("SELECT category_id FROM products WHERE status = 'active' LIMIT 1");
+    const variants = [], products = [];
+    try {
+      for (let index = 0; index < 8; index += 1) {
+        const id = randomUUID(); variants.push(id);
+        const productId = randomUUID(); products.push(productId);
+        await pool.query("INSERT INTO products (id,category_id,slug,name,description,status) VALUES ($1,$2,$3,'Group test','','active')", [productId, product.category_id, `group-${index}`]);
+        await pool.query('INSERT INTO product_variants (id,product_id,sku,price_minor) VALUES ($1,$2,$3,100)', [id, productId, `GROUP-${index}`]);
+        await pool.query('INSERT INTO inventory (variant_id,quantity) VALUES ($1,$2)', [id, index < 6 ? 0 : 2]);
+      }
+      const { body } = await staff.get('/api/admin/dashboard').expect(200);
+      assert.equal(body.products.outOfStock, 7);
+      assert.equal(body.products.lowStock, 3);
+      assert.equal(body.products.stockAlerts.filter((item) => item.quantity === 0).length, 5);
+      assert.equal(body.products.stockAlerts.filter((item) => item.quantity > 0).length, 3);
+    } finally {
+      await pool.query('DELETE FROM inventory WHERE variant_id = ANY($1::uuid[])', [variants]);
+      await pool.query('DELETE FROM product_variants WHERE id = ANY($1::uuid[])', [variants]);
+      await pool.query('DELETE FROM products WHERE id = ANY($1::uuid[])', [products]);
+    }
+  });
   const url = `/api/admin/orders/${original.id}/shipment`;
   const edit = { carrier: 'DHL', trackingNumber: 'NEW-456', reason: 'Correct carrier and tracking number', expectedVersion: 1 };
   const key = randomUUID();

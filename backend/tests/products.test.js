@@ -114,7 +114,7 @@ test("catalog API and seeds against an isolated PostgreSQL schema", async (t) =>
       await pool.query("UPDATE users SET role = 'admin' WHERE id = $1", [
         userId,
       ]);
-      const productId = (await pool.query("SELECT id FROM products LIMIT 1"))
+      const productId = (await pool.query("SELECT id FROM products ORDER BY created_at DESC, id ASC LIMIT 1"))
         .rows[0].id;
       await pool.query("UPDATE products SET status = 'draft' WHERE id = $1", [
         productId,
@@ -176,13 +176,15 @@ test("catalog API and seeds against an isolated PostgreSQL schema", async (t) =>
       assert.equal(response.body.items[0].currency, "SEK");
       assert.match(
         response.body.items[0].image.url,
-        /^\/images\/products\/[a-z-]+\.webp$/,
+        /^\/images\/products\/[a-z0-9-]+\.webp$/,
       );
 
       const shoes = await request(app)
-        .get("/api/products?category=shoes&q=sneaker")
+        .get("/api/products?category=shoes&q=sneaker&limit=48")
         .expect(200);
-      assert.equal(shoes.body.pagination.total, 2);
+      assert.equal(shoes.body.pagination.total, products.filter((product) =>
+        product.category === "shoes" && /sneaker/i.test(`${product.name} ${product.description}`),
+      ).length);
       shoe = shoes.body.items.find(
         (item) => item.slug === "everyday-white-sneaker",
       );

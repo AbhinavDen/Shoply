@@ -1,0 +1,10 @@
+import * as service from './review.service.js';
+import { reviewId, reviewInput, reviewFilters, moderationInput } from './review.validation.js';
+export const list = async (req, res) => res.json(await service.listReviews(reviewId(req.params.productId), reviewFilters(req.query)));
+export const eligibility = async (req, res) => res.json(await service.eligibility(req.auth.user.id, reviewId(req.params.productId)));
+export const create = async (req, res) => res.status(201).json(await service.createReview(req.auth.user.id, reviewId(req.params.productId), reviewInput(req.body)));
+export const update = async (req, res) => res.json(await service.changeReview('update', req.auth.user.id, reviewId(req.params.id), reviewInput(req.body)));
+export const remove = async (req, res) => res.json(await service.changeReview('remove', req.auth.user.id, reviewId(req.params.id)));
+export const mine = async (req, res) => res.json(await service.listOwnReviews(req.auth.user.id, reviewFilters(req.query)));
+export const adminList = async (req, res) => res.json(await service.listAdminReviews(reviewFilters(req.query)));
+export const moderate = async (req, res) => res.json(await service.moderateReview(reviewId(req.params.id), req.auth.user.id, moderationInput(req.body)));

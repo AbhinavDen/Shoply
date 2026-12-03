@@ -16,17 +16,29 @@ const order = {
 let calls, fail, empty, total, role, missing, hold, release;
 let currentOrder, shippingRequests, shippingFail, holdShip, releaseShip;
 let correctionRequests, correctionKeys, correctionFailure, holdCorrection, releaseCorrection;
+let deliveryRequests, deliveryFailure, holdDelivery, releaseDelivery;
 const response = (body, status = 200) => new Response(JSON.stringify(body), { status });
 
 beforeEach(() => {
   calls = []; fail = false; empty = false; total = 1; role = 'admin'; missing = false; hold = false; release = undefined;
   currentOrder = structuredClone(order); shippingRequests = 0; shippingFail = false; holdShip = false; releaseShip = undefined;
   correctionRequests = 0; correctionKeys = []; correctionFailure = null; holdCorrection = false; releaseCorrection = undefined;
+  deliveryRequests = 0; deliveryFailure = null; holdDelivery = false; releaseDelivery = undefined;
   window.history.replaceState({}, '', '/admin/orders');
   vi.stubGlobal('fetch', vi.fn(async (url, options = {}) => {
     calls.push({ url, options });
     if (url === '/api/auth/me') return response({ user: { id: 'staff', firstName: 'Staff', role } });
     if (url === '/api/auth/csrf') return response({ csrfToken: 'shipment-csrf' });
+    if (url === `/api/admin/orders/${id}/deliver` && options.method === 'POST') {
+      deliveryRequests += 1;
+      expect(options.headers['X-CSRF-Token']).toBe('shipment-csrf');
+      expect(JSON.parse(options.body)).toEqual({});
+      if (holdDelivery) await new Promise((resolve) => { releaseDelivery = resolve; });
+      if (deliveryFailure) return response({ message: 'Delivery could not be saved. Try again.' }, deliveryFailure);
+      currentOrder.status = 'delivered';
+      currentOrder.shipment = { ...currentOrder.shipment, deliveredAt: '2026-12-03T12:00:00Z', deliveredBy: 'staff' };
+      return response({ order: { id, status: currentOrder.status, shipment: currentOrder.shipment } });
+    }
     if (url === `/api/admin/orders/${id}/shipment` && options.method === 'PATCH') {
       correctionRequests += 1;
       correctionKeys.push(options.headers['Idempotency-Key']);
@@ -80,7 +92,7 @@ test('admin orders show real summaries, active navigation and read-only actions'
   expect(within(table).getByText('Succeeded')).toBeVisible();
   expect(within(table).getByText('Shipped')).toBeVisible();
   expect(screen.getByRole('link', { name: 'Orders', exact: true })).toHaveAttribute('aria-current', 'page');
-  expect(screen.getByText('Order management')).toBeVisible();
+  expect(screen.getByRole('heading', { level: 1, name: 'Orders', exact: true })).toBeVisible();
   expect(screen.queryByRole('button', { name: /refund|cancel|ship order/i })).not.toBeInTheDocument();
   expect(calls.every(({ options }) => !options.method || options.method === 'GET')).toBe(true);
 });
@@ -249,6 +261,68 @@ function savedShipment() {
   currentOrder.shipment = { carrier: 'PostNord', trackingNumber: 'OLD-123', shippedAt: '2026-11-27T12:00:00Z', shippedBy: 'staff', version: 1 };
   window.history.replaceState({}, '', `/admin/orders/${id}`);
 }
+
+test('delivery confirmation can be cancelled without sending a request', async () => {
+  savedShipment(); render(<App />);
+  const trigger = await screen.findByRole('button', { name: 'Mark as delivered' });
+  await userEvent.click(trigger);
+  const dialog = screen.getByRole('dialog', { name: 'Confirm delivery' });
+  expect(within(dialog).getByText(/manual update/)).toBeVisible();
+  expect(deliveryRequests).toBe(0);
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Go back' }));
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(trigger).toHaveFocus();
+  expect(deliveryRequests).toBe(0);
+});
+
+test('delivery confirmation prevents duplicate submissions and refreshes the saved status', async () => {
+  savedShipment(); holdDelivery = true; render(<App />);
+  await userEvent.click(await screen.findByRole('button', { name: 'Mark as delivered' }));
+  const dialog = screen.getByRole('dialog', { name: 'Confirm delivery' });
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Confirm delivery' }));
+  await waitFor(() => expect(deliveryRequests).toBe(1));
+  expect(within(dialog).getByRole('button', { name: 'Saving delivery…' })).toBeDisabled();
+  expect(within(dialog).getByRole('button', { name: 'Go back' })).toBeDisabled();
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Saving delivery…' }));
+  expect(deliveryRequests).toBe(1);
+  releaseDelivery();
+  expect(await screen.findByText(/Delivery recorded manually/)).toBeVisible();
+  expect(screen.getByText('Delivered', { exact: true })).toBeVisible();
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Mark as delivered' })).not.toBeInTheDocument();
+  expect(screen.getByText('OLD-123', { selector: 'dd' })).toBeVisible();
+});
+
+test('delivery errors remain visible and allow a safe retry', async () => {
+  savedShipment(); deliveryFailure = 503; render(<App />);
+  await userEvent.click(await screen.findByRole('button', { name: 'Mark as delivered' }));
+  const dialog = screen.getByRole('dialog', { name: 'Confirm delivery' });
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Confirm delivery' }));
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent('Delivery could not be saved');
+  deliveryFailure = null;
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Confirm delivery' }));
+  expect(await screen.findByText(/Delivery recorded manually/)).toBeVisible();
+  expect(deliveryRequests).toBe(2);
+});
+
+test.each(['pending_payment', 'paid', 'confirmed', 'cancelled', 'expired', 'delivered'])(
+  'delivery controls are unavailable for %s orders', async (status) => {
+    savedShipment(); currentOrder.status = status; render(<App />);
+    await screen.findByRole('heading', { name: 'Shipment', exact: true });
+    expect(screen.queryByRole('button', { name: 'Mark as delivered' })).not.toBeInTheDocument();
+    expect(deliveryRequests).toBe(0);
+  },
+);
+
+test('saved delivery survives a direct visit', async () => {
+  savedShipment(); currentOrder.status = 'delivered';
+  currentOrder.shipment.deliveredAt = '2026-12-03T12:00:00Z';
+  render(<App />);
+  expect(await screen.findByText(/Delivery recorded manually/)).toBeVisible();
+  expect(screen.getByText('Delivered', { exact: true })).toBeVisible();
+  expect(document.querySelector('time[datetime="2026-12-03T12:00:00Z"]')).toBeVisible();
+  expect(deliveryRequests).toBe(0);
+});
 
 async function reviewCorrection() {
   await userEvent.click(await screen.findByRole('button', { name: 'Edit shipment' }));

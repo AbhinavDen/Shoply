@@ -2,6 +2,47 @@
 
 React (JavaScript + Vite) frontend and a modular Express monolith backed by PostgreSQL. PostgreSQL and pgAdmin run in Docker; Node runs locally.
 
+## Admin users
+
+Open **Users** in the admin navigation (`/admin/users`). This page searches saved
+users by name, email, phone or ID, filters by role and paginates 20 users at a time.
+User details show contact information, verification/pending-email status, account
+dates, active session count, saved addresses, the ten most recent orders and
+whether a payment profile is linked. Password hashes, session/reset/verification
+tokens and payment-provider identifiers are never returned.
+
+Admins can edit names and international phone numbers, promote/demote other users,
+revoke their current sessions and delete eligible accounts. Role changes require
+confirmation and revoke all target sessions. Revocation alone allows signing in
+again; it does not suspend the account. Own-role changes, own-account deletion and
+self-revocation through this page are blocked. Account mutations recheck the
+actor's live admin session inside a transaction and serialize role changes to
+prevent competing demotions from removing all admins.
+
+Deletion requires typing the exact current email. It permanently removes the
+account and its cascading local sessions, addresses, tokens and cart. Accounts
+linked to any orders, shipment administration history or a Braintree customer
+record cannot be deleted. Orders and payment-provider data are preserved; this
+feature does not erase remote payment data. Email/password changes continue to
+use the existing customer verification and recovery flows.
+
+All endpoints require an admin session, send `Cache-Control: no-store`, and use
+CSRF protection on mutations:
+
+- `GET /api/admin/users?q=Alex&role=customer&page=1` returns
+  `{ users, pagination: { page, limit, total, totalPages } }`.
+- `GET /api/admin/users/:userId` returns `{ user }` with the detail fields above.
+- `PATCH /api/admin/users/:userId` accepts
+  `{ "firstName": "Alex", "lastName": "Shopper", "phoneNumber": "+46701234567" }`.
+- `PATCH /api/admin/users/:userId/role` accepts
+  `{ "role": "admin", "expectedRole": "customer" }`; stale roles return 409.
+- `POST /api/admin/users/:userId/revoke-sessions` accepts `{}` and returns 204.
+- `DELETE /api/admin/users/:userId` accepts
+  `{ "confirmEmail": "alex@example.com" }` and returns 204; protected accounts
+  return 409. Missing users return 404; malformed/extra fields return 400.
+
+No new environment settings or migrations are required.
+
 ## Local setup
 
 Prerequisites: Node.js 22.19+ (Node 24 recommended) and Docker with Compose.
@@ -19,6 +60,26 @@ Prerequisites: Node.js 22.19+ (Node 24 recommended) and Docker with Compose.
 - PostgreSQL from the host: `127.0.0.1:5433`, database/user/password from `.env`.
 
 In pgAdmin, register a server with hostname **postgres**, port **5432**, maintenance database matching `POSTGRES_DB`, and credentials matching `POSTGRES_USER` / `POSTGRES_PASSWORD`. Containers use the Docker service name and internal port rather than the host port.
+
+### PostgreSQL with pgvector
+
+The PostgreSQL service uses a pinned `pgvector/pgvector:pg18` image (PostgreSQL
+18.7, pgvector 0.8.7 at migration). The restored external volume is
+`webshop_postgres_pgvector_20261127`, mounted at `/var/lib/postgresql`. The
+original `webshop_postgres_data` volume remains intact as a recovery snapshot.
+The existing host port, database credentials, and Docker service name are unchanged.
+The `vector` extension is enabled in the existing application database.
+
+The external volume must exist before starting Compose on another machine.
+For a fresh installation, run `docker volume create webshop_postgres_pgvector_20261127`
+before `npm run db:up`, then apply the normal migrations and enable `vector` in
+the intended database. Creating an empty volume does not restore existing data.
+
+Local migration backups, verification checksums, the previous Compose file, and
+recovery instructions are stored outside the repository at
+`C:\Users\besta\AppData\Local\ShoplyBackups\pgvector-20261127-1`.
+These backups include private database data and role credentials; do not commit
+or share them. Follow the recovery instructions there before switching volumes.
 
 ## Local Redis and BullMQ connection setup (steps 1–2)
 
@@ -683,7 +744,7 @@ The customer catalog uses TanStack Query infinite queries to append 12 products 
 
 Generic `Button`, `Input` and `Select` controls live in `frontend/src/components/ui/`. `Header.jsx` handles layout and imports `CatalogSearch` through the products feature's public API; category fetching, form drafts and product search navigation stay inside that feature. Header styles live in `components/layout/header.css`, shared form-control styles in `components/ui/controls.css`, and catalog styles in `styles/catalog.css`.
 
-The seed catalog is explicitly marked as a demo in the UI. Names, descriptions, prices and inventory are fictional development data, not supplier offers. Product data lives in `backend/seeds/products.js`; the frontend reads only the API. Records use deterministic seed IDs and unique slugs. Existing products and all their children are skipped on reruns, including renamed seed products. Seeds do not act as a catalog update command, and removing a seed entry does not delete a database record.
+The seed catalog is explicitly marked as a demo in the UI. The original generic listings are fictional; 40 additional shoes use real Nike, Jordan and PUMA model names and matching manufacturer photographs. Prices, size options and inventory remain development examples, not supplier offers. Product data lives in `backend/seeds/products.js` and `backend/seeds/shoes.js`; the frontend reads only the API. Run `npm run db:seed` to add the shoes to an existing development database. Records use deterministic seed IDs and unique slugs. Existing products and all their children are skipped on reruns, including renamed seed products. Seeds do not act as a catalog update command, and removing a seed entry does not delete a database record.
 
 ### Database ownership
 
@@ -744,7 +805,7 @@ Products are bounded to 8 options, 100 values per option, 250 actual variants an
 
 ### Photographs and future uploads
 
-Thirty-two curated Pexels photographs are stored in `frontend/public/images/products/` and served under `/images/products/`. They are resized to at most 1000px, converted to WebP and stripped of metadata. The seed command requires no internet access. Source pages, photographers, retrieval date, license and transformations are recorded in `backend/seeds/photos.json` and the public `SOURCES.md`. These are illustrative stock photos, not evidence of supplier specifications or brand relationships; review rights and replace them with approved product photography before selling actual goods.
+Thirty-two curated Pexels photographs and 40 matching manufacturer shoe photographs are stored in `frontend/public/images/products/` and served under `/images/products/`. They are resized to at most 1000px, converted to WebP and stripped of metadata. The seed command requires no internet access. Source pages, photographers, retrieval date, rights information and transformations are recorded in `backend/seeds/photos.json` and the public `SOURCES.md`. Manufacturer photos remain copyrighted reference imagery for local development; no commercial license or brand relationship is implied. Review rights and replace them with approved supplier photography before selling actual goods.
 
 PostgreSQL stores keys such as `products/everyday-white-sneaker.webp`, not image bytes. The product service resolves these to public image URLs. Future admin uploads will use persistent object storage through this boundary, not write into the frontend source or temporary server disk.
 
@@ -949,6 +1010,12 @@ after locking. The transaction inserts a `pending_payment` order with address an
 item snapshots, reserves stock using conditional decrements of `inventory.quantity`
 in variant UUID order, clears only the customer's cart items, and commits. Cart
 option text is stored as `{ "description": "Color: White" }`, or `{}` when empty.
+Migration `016_order_item_products.sql` adds a persistent `order_items.product_id`
+reference. New orders save it from the server-read cart alongside the variant ID;
+existing items are backfilled through surviving variants. Historical items whose
+variant was already deleted retain a null product reference. Removing a variant
+does not clear the product reference, and referenced products must be archived
+rather than deleted. A partial product index supports future purchase checks.
 Reservation lifetime defaults to 15 minutes and can be changed through
 `orderReservationMinutes` in `backend/modules/orders/order.constants.js`.
 Any error rolls back all writes; a rollback failure preserves the original error
@@ -1284,6 +1351,29 @@ accessible success/failure feedback. Before shipment details exist, the existing
 clearly labelled preview remains. There are no live carrier integrations, tracking
 lookups, polling, automatic delivery updates, estimates or shipment notifications.
 
+#### Manually confirm delivery
+
+Admins can select **Mark as delivered** in the order's Shipment panel and confirm
+after verifying delivery. `POST /api/admin/orders/:orderId/deliver` requires an
+admin session, the usual Origin/CSRF checks, and an empty JSON object `{}`.
+Invalid IDs/bodies return 400, unauthenticated/unauthorized requests 401/403,
+missing orders 404, and orders without a recorded shipment in `shipped` status 409.
+Already delivered orders return 200 without changing the saved confirmation.
+
+Migration `017_order_deliveries.sql` adds `delivered_at` and `delivered_by`.
+The service locks the order in a transaction, changes its status to `delivered`,
+and records the server timestamp and authenticated admin together. Concurrent
+confirmations retain the first actor/date. Totals, items, payment, stock and
+shipment details are preserved. Admin account deletion also checks delivery
+history. Existing delivered orders keep null confirmation fields; no date or
+actor is invented for historical data.
+
+Success returns `{ order: { id, status: "delivered", shipment: {...} } }`.
+The shipment includes `deliveredAt` when recorded and `deliveredBy` for admins
+only. Customer order detail/history reads expose the date but never the actor ID.
+The admin UI refreshes order lists/details and the dashboard. This remains a
+manual confirmation, with no carrier integration or automatic delivery updates.
+
 #### Correct saved shipment details
 
 Admins can edit a recorded shipment on a `shipped` or `delivered` order. The form
@@ -1358,3 +1448,46 @@ Successful payments are gross before refunds/voids; refunds submitted do not pro
 receipt of funds by customers. There are no invented growth percentages or sample
 metrics in the production path. Loading, unavailable and empty-store states are
 distinct; failures never silently render zero totals.
+
+### Customer product reviews
+
+Migration `018_reviews.sql` creates verified-purchase reviews. An authenticated
+customer can review a product only when their order history contains a delivered
+order item with that product's saved ID and `quantity > cancelled_quantity`.
+The server selects the qualifying item and reviewer from the session; clients
+cannot supply reviewer, verification or purchase identifiers. A database unique
+constraint on `(user_id, product_id)` prevents concurrent duplicate submissions.
+Reviews cover the product across variants. Deleting a review permits writing a
+new one if the customer remains eligible. No sample reviews are seeded.
+
+| Endpoint | Contract |
+| --- | --- |
+| `GET /api/products/:productId/reviews` | Public list, `summary: { count, average }`, pagination |
+| `GET /api/products/:productId/reviews/eligibility` | Signed-in user's `{ eligible, review }` |
+| `POST /api/products/:productId/reviews` | `{ rating: 1..5, title: "optional", body: "10–3000 characters" }`; returns 201 `{ id }` |
+| `GET /api/reviews/mine` | Current user's reviews, including hidden reviews |
+| `PATCH /api/reviews/:id` | Same review fields; owner only |
+| `DELETE /api/reviews/:id` | Owner only; removes the review and rating |
+| `GET /api/admin/reviews` | Admin review list, including hidden content |
+| `PATCH /api/admin/reviews/:id` | Admin-only `{ hidden: true/false, reason: "1–500 characters" }` |
+
+Lists accept `page` (1–10000, 10 items/page) and `sort` (`newest`, `highest`,
+`lowest`), with stable ID tie-breakers. Titles are trimmed and at most 120
+characters; bodies are plain text. Unknown fields and invalid input return 400;
+authentication/authorization failures return 401/403; foreign/missing reviews
+return 404; duplicate submissions return 409. Customer mutations require existing
+Origin/JSON/CSRF checks and are rate limited to 30 per 15 minutes per IP. Private
+responses use `Cache-Control: no-store`.
+
+Catalog cards and product details receive `reviewSummary` directly in product
+responses (batched, without one request per card). Public averages and lists
+exclude hidden reviews. Public authors use first name and last initial; emails,
+user IDs and order identifiers are never returned. Moderation records the latest
+admin, reason and date, without changing customer text/ratings. Editing hidden
+content does not automatically publish it again.
+
+Product details include a review list, sort control and eligible review form.
+Delivered order items link to the product's review section. **Account → My
+reviews** supports editing and confirmed deletion; **Admin → Reviews** supports
+hiding/restoring with a reason. Successful changes refresh reviews, eligibility,
+product summaries and order queries. Empty, loading and retry states are included.

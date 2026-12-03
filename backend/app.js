@@ -1,8 +1,10 @@
 import express from "express";
 import cookieParser from "cookie-parser";
+import { productReviewRoutes, reviewRoutes, adminReviewRoutes } from './modules/reviews/index.js';
 import helmet from "helmet";
 import healthRoutes from "./modules/health/health.routes.js";
 import authRoutes from "./modules/auth/auth.routes.js";
+import adminUserRoutes from './modules/auth/admin-user.routes.js';
 import cartRoutes from "./modules/cart/cart.routes.js";
 import checkoutRoutes from "./modules/checkout/checkout.routes.js";
 import orderRoutes from "./modules/orders/order.routes.js";
@@ -30,6 +32,7 @@ app.use((req, res, next) => {
 app.use(cookieParser());
 app.use("/api/health", healthRoutes);
 app.use("/api/auth", authRoutes);
+app.use('/api/admin/users', adminUserRoutes);
 app.use("/api/cart", cartRoutes);
 app.use("/api/checkout", checkoutRoutes);
 app.use("/api/orders", orderRoutes);
@@ -39,6 +42,9 @@ app.use("/api/locations", locationRoutes);
 app.use("/api/addresses", addressRoutes);
 app.use("/api/payments", paymentRoutes);
 app.use("/api/products", catalogLimiter, productRoutes);
+app.use('/api/products/:productId/reviews', catalogLimiter, productReviewRoutes);
+app.use('/api/reviews', reviewRoutes);
+app.use('/api/admin/reviews', adminReviewRoutes);
 app.use("/api/categories", catalogLimiter, categoryRoutes);
 app.use("/api/admin/products", catalogLimiter, adminProductRoutes);
 app.use((_req, res) => res.status(404).json({ message: "Route not found" }));

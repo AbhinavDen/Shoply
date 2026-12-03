@@ -57,12 +57,19 @@ function SavedDelivery({ order }) {
     <section className="track-order-card" aria-labelledby="delivery-status-title">
       <span className="track-order-eyebrow">Delivery status</span>
       <h2 id="delivery-status-title" className="track-order-headline">{delivered ? 'Your order is marked as delivered' : 'Your order has shipped'}</h2>
-      <p className="track-order-muted">Estimated delivery: to be announced</p>
+      <p className="track-order-muted">{delivered
+        ? order.shipment.deliveredAt
+          ? <>Delivery recorded on <time dateTime={order.shipment.deliveredAt}>{dateFormatter.format(new Date(order.shipment.deliveredAt))}</time></>
+          : 'Delivery date not recorded.'
+        : 'Estimated delivery: to be announced'}</p>
       <p className="track-order-preview-note">Shipment details recorded by our team. Live carrier updates are not available.</p>
       <ol className="track-order-stepper" aria-label="Delivery progress">
-        {previewSteps.map((step, index) => <li key={step.label} className={`track-step-${index < current ? 'complete' : index === current ? 'current' : 'upcoming'}`} aria-current={index === current ? 'step' : undefined}>
-          <span className="track-step-icon"><Icon name={index < current ? 'check' : step.icon} /></span><div><strong>{step.label}</strong><span>{index < current ? 'Completed' : index === current ? 'Recorded status' : 'Upcoming'}</span></div>
-        </li>)}
+        {previewSteps.map((step, index) => {
+          const complete = delivered || index < current;
+          return <li key={step.label} className={`track-step-${complete ? 'complete' : index === current ? 'current' : 'upcoming'}`} aria-current={index === current ? 'step' : undefined}>
+            <span className="track-step-icon"><Icon name={complete ? 'check' : step.icon} /></span><div><strong>{step.label}</strong><span>{complete ? 'Completed' : index === current ? 'Recorded status' : 'Upcoming'}</span></div>
+          </li>;
+        })}
       </ol>
     </section>
     <section className="track-order-card" aria-labelledby="shipment-timeline-title">
@@ -70,7 +77,14 @@ function SavedDelivery({ order }) {
       <ol className="track-order-timeline" aria-label="Saved shipment events">
         <li className="track-timeline-complete"><span className="track-timeline-icon"><Icon name="check" /></span><div><h3>Order placed</h3><time dateTime={order.createdAt}>{dateFormatter.format(new Date(order.createdAt))}</time></div></li>
         <li className="track-timeline-complete"><span className="track-timeline-icon"><Icon name="check" /></span><div><h3>Marked as shipped</h3><time dateTime={order.shipment.shippedAt}>{dateFormatter.format(new Date(order.shipment.shippedAt))}</time></div></li>
-        <li><span className="track-timeline-icon" aria-hidden="true" /><div><h3>Delivered</h3><span>{delivered ? 'Marked as delivered' : 'Pending'}</span></div></li>
+        <li className={delivered ? 'track-timeline-complete' : undefined}>
+          <span className="track-timeline-icon" aria-hidden="true">{delivered && <Icon name="check" />}</span>
+          <div><h3>Delivered</h3>{delivered
+            ? order.shipment.deliveredAt
+              ? <time dateTime={order.shipment.deliveredAt}>{dateFormatter.format(new Date(order.shipment.deliveredAt))}</time>
+              : <span>Delivery date not recorded.</span>
+            : <span>Pending</span>}</div>
+        </li>
       </ol>
       <p className="track-order-info"><Icon name="info" /><span>Your carrier and tracking number are shown in Tracking details. No live carrier updates are available here.</span></p>
     </section>
@@ -117,7 +131,7 @@ function OrderDetails({ order }) {
         {(address.postalCode || address.city) && <span>{[address.postalCode, address.city].filter(Boolean).join(' ')}</span>}
         {address.countryCode && <span>{address.countryCode === 'SE' ? 'Sweden' : address.countryCode}</span>}
       </address> : <p className="track-order-muted">Shipping details not available</p>}
-      <dl className="track-order-details"><div><dt>Delivery method</dt><dd>Standard delivery <span className="track-order-muted">(placeholder)</span></dd></div></dl>
+      <dl className="track-order-details"><div><dt>Delivery method</dt><dd>Not recorded</dd></div></dl>
     </section>
     <TrackingDetails shipment={order.shipment} />
   </div>;

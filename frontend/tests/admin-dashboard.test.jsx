@@ -7,6 +7,7 @@ import { dashboardFixture } from './fixtures/dashboard';
 let data, fail, calls, role;
 const response = (body, status = 200) => new Response(JSON.stringify(body), { status });
 beforeEach(() => {
+  vi.stubGlobal('scrollTo', vi.fn());
   data = dashboardFixture(); fail = false; calls = []; role = 'admin';
   window.history.replaceState({}, '', '/admin');
   vi.stubGlobal('fetch', vi.fn(async (url) => {
@@ -35,19 +36,26 @@ test('dashboard renders recorded metrics, daily chart/table, recent orders and s
   data.payments.successfulPaymentsMinor = 49900;
   data.products.active = 8; data.products.total = 10; data.products.lowStock = 1; data.products.outOfStock = 0;
   data.products.stockAlerts = [{ productId: 'product-1', name: 'Belt', sku: 'BELT-1', quantity: 3 }];
-  data.orders.recent = [{ id: '11111111-1111-4111-8111-111111111111', createdAt: '2026-11-27T10:00:00Z', status: 'paid', totalMinor: 49900, customer: { firstName: 'Sam', lastName: 'Shopper' } }];
+  data.orders.recent = [{ id: '11111111-1111-4111-8111-111111111111', createdAt: '2026-11-27T10:00:00Z', status: 'paid', totalMinor: 49900, itemCount: 2, customer: { firstName: 'Sam', lastName: 'Shopper' } }];
   render(<App />);
   const metrics = await screen.findByRole('region', { name: 'Store metrics' });
-  expect(within(metrics).getByRole('link', { name: /Successful payments/ })).toHaveTextContent('499,00 kr');
+  expect(within(metrics).getByRole('link', { name: /Net payments/ })).toHaveTextContent('499,00 kr');
   expect(within(metrics).getByRole('link', { name: /Orders placed/ })).toHaveTextContent('4');
   expect(screen.getByRole('img', { name: 'Daily order volume' })).toBeVisible();
-  expect(screen.getByRole('link', { name: '#11111111' })).toHaveAttribute('href', '/admin/orders/11111111-1111-4111-8111-111111111111');
+  expect(screen.getByRole('link', { name: /#11111111/ })).toHaveAttribute('href', '/admin/orders/11111111-1111-4111-8111-111111111111');
+  expect(screen.getByText(/Sam Shopper/)).toHaveTextContent('2 items');
   expect(screen.getByRole('link', { name: 'Belt' })).toHaveAttribute('href', '/admin/products/product-1/edit');
-  expect(screen.getByText('3 left')).toBeVisible();
-  await userEvent.click(screen.getByText('View daily counts'));
+  expect(screen.getByText('3 units left')).toBeVisible();
   const daily = screen.getByRole('table', { name: 'Daily order counts' });
-  expect(within(daily).getByRole('rowheader', { name: '2026-11-27' })).toBeVisible();
-  expect(screen.getByText(/figures are not profit/)).toBeVisible();
+  expect(within(daily).getByRole('rowheader', { name: '27 Nov 2026' })).toBeVisible();
+  const refundInfo = screen.getByRole('button', { name: 'About refunds submitted' });
+  refundInfo.focus();
+  expect(refundInfo).toHaveAccessibleDescription(/figures are not profit/);
+  const breakdown = screen.getByRole('region', { name: 'Orders by status' });
+  expect(within(breakdown).getByText('Paid')).toBeVisible();
+  expect(within(breakdown).getByText('Expired')).not.toBeVisible();
+  await userEvent.click(within(breakdown).getByText('Show all statuses'));
+  expect(within(breakdown).getByText('Expired')).toBeVisible();
 });
 
 test('dashboard period lives in the URL and refresh repeats the current query', async () => {
@@ -59,6 +67,28 @@ test('dashboard period lives in the URL and refresh repeats the current query', 
   const count = calls.filter((url) => url.includes('/dashboard')).length;
   await userEvent.click(screen.getByRole('button', { name: 'Refresh dashboard' }));
   await waitFor(() => expect(calls.filter((url) => url.includes('/dashboard')).length).toBe(count + 1));
+});
+
+test('net payments subtract period refunds and stock alerts include both groups', async () => {
+  data.orders.customers = 1;
+  data.payments.successfulPaymentsMinor = 127400;
+  data.orders.refundsSubmittedMinor = 39900;
+  data.products.outOfStock = 6; data.products.lowStock = 2;
+  data.products.stockAlerts = [
+    ...Array.from({ length: 5 }, (_, index) => ({ productId: `out-${index}`, name: `Out ${index}`, sku: `OUT-${index}`, quantity: 0 })),
+    { productId: 'low-1', name: 'Low one', sku: 'LOW-1', quantity: 1 },
+    { productId: 'low-2', name: 'Low two', sku: 'LOW-2', quantity: 2 },
+  ];
+  render(<App />);
+  const metrics = await screen.findByRole('region', { name: 'Store metrics' });
+  expect(within(metrics).getByRole('link', { name: /Orders placed/ })).toHaveTextContent('1 customer placed orders');
+  const net = within(metrics).getByRole('link', { name: /Net payments/ });
+  expect(within(net).getByText('875,00 kr')).toBeVisible();
+  expect(net).toHaveTextContent('Gross 1 274,00 kr · Refunded 399,00 kr');
+  expect(within(metrics).getByRole('link', { name: /Stock alerts/ })).toHaveTextContent('8');
+  expect(within(screen.getByRole('region', { name: 'Low stock' })).getByText('1 unit left')).toBeVisible();
+  expect(screen.getByRole('link', { name: /Edit Low one/ })).toHaveAttribute('href', '/admin/products/low-1/edit');
+  expect(screen.getByRole('link', { name: /\+1 more/ })).toHaveAttribute('href', '/admin/products');
 });
 
 test('failed dashboard can retry and never presents errors as zero metrics', async () => {

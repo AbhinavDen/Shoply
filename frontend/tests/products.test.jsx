@@ -143,6 +143,7 @@ beforeEach(() => {
           ? response({ message: "Product not found." }, 404)
           : response({ product });
       }
+      if (url.startsWith(`/api/products/${id}/reviews`)) return response({ items: [], summary: { count: 0, average: null }, pagination: { page: 1, totalPages: 0 } });
 
       throw new Error(`Unexpected request: ${url}`);
     }),
@@ -166,11 +167,11 @@ test("visitors browse API products and inspect size-specific prices and availabi
   expect(
     await screen.findByRole("heading", { level: 1, name: card.name }),
   ).toBeVisible();
-  expect(screen.getByRole("status")).toHaveTextContent("In stock");
+  expect(within(screen.getByRole('region', { name: card.name })).getByRole("status")).toHaveTextContent("In stock");
 
   await user.selectOptions(screen.getByLabelText("Size"), "eu43");
   expect(screen.getByText("459,00 kr")).toBeVisible();
-  expect(screen.getByRole("status")).toHaveTextContent("Out of stock");
+  expect(within(screen.getByRole('region', { name: card.name })).getByRole("status")).toHaveTextContent("Out of stock");
   expect(screen.getByText(/Purchasing isn’t available yet/)).toBeVisible();
 });
 

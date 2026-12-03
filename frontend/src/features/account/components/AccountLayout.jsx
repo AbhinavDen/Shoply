@@ -3,7 +3,7 @@ import { Breadcrumbs } from '../../../components/ui/Breadcrumbs';
 import { AccountSidebar } from './AccountSidebar';
 import '../styles/account.css';
 
-const titles = { profile: 'Profile', security: 'Security', addresses: 'Addresses', 'payment-methods': 'Payment methods', orders: 'Orders' };
+const titles = { profile: 'Profile', security: 'Security', addresses: 'Addresses', 'payment-methods': 'Payment methods', orders: 'Orders', reviews: 'My reviews' };
 
 export function AccountLayout() {
   const { pathname } = useLocation();

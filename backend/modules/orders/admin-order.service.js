@@ -7,6 +7,10 @@ import { hasBlockingCancellation } from './cancellation.repository.js';
 import { shipmentSummary } from './order-shipment.js';
 import { randomUUID } from 'node:crypto';
 
+export function getUserOrderOverview(userId, database = pool) {
+  return repository.readUserOrderOverview(userId, database);
+}
+
 function summary(order) {
   return {
     id: order.id, status: order.status, currency: order.currency,
@@ -124,4 +128,26 @@ export async function shipAdminOrder(orderId, adminId, input) {
   } finally {
     client.release(releaseError);
   }
+}
+
+export async function deliverAdminOrder(orderId, adminId) {
+  const client = await pool.connect();
+  let releaseError;
+  try {
+    await client.query('BEGIN');
+    let order = await repository.lockOrderForShipment(client, orderId);
+    if (!order) throw httpError(404, 'Order not found.');
+    // Repeated and concurrent confirmations preserve the original actor and date.
+    if (order.status !== 'delivered') {
+      if (order.status !== 'shipped' || !order.shipped_at) {
+        throw httpError(409, 'Only orders with a recorded shipment can be marked as delivered.');
+      }
+      order = await repository.saveOrderDelivery(client, orderId, adminId);
+    }
+    await client.query('COMMIT');
+    return { order: { id: order.id, status: order.status, shipment: shipmentSummary(order, true) } };
+  } catch (error) {
+    try { await client.query('ROLLBACK'); } catch (rollbackError) { releaseError = rollbackError; }
+    throw error;
+  } finally { client.release(releaseError); }
 }

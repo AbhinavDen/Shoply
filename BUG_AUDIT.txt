@@ -1,0 +1,275 @@
+Shoply bug audit
+27 November 2026
+
+Status: findings only. No application code, existing tests, dependencies,
+configuration, or migrations have been changed. Fixes await the user's go-ahead.
+
+Scope
+
+Reviewed the catalog/admin write paths, authentication and session handling,
+addresses/location lookup, cart, checkout/payment recovery, orders/cancellation,
+shipment administration, email worker, API validation, and database constraints.
+Ran the existing checks and temporary focused reproductions. Database checks used
+isolated randomly named schemas and removed those schemas afterward. Temporary
+reproduction test files were removed after recording their results.
+
+Priorities: P1 = address first because an order/customer flow can get stuck;
+P2 = functional failure or inconsistent data contract; P3 = lower-impact UX issue.
+
+Confirmed findings
+
+1. P1 - Removing a purchased variant can strand an existing order
+
+   Locations:
+   backend/modules/products/product.write.repository.js:57
+   backend/migrations/010_orders.sql:28
+   backend/modules/products/product.service.js:109
+   backend/modules/orders/order.service.js:131
+
+   The admin product replacement deletes omitted variants. The order-item foreign
+   key then sets product_variant_id to NULL. Cancellation/expiry calls restoreStock,
+   which throws 409 when any ordered variant is missing, rolling back cancellation.
+
+   Reproduction: create an unpaid order referencing a variant; save its product
+   with that variant replaced by a new variant; cancel the old order; expire it.
+   The admin save succeeds, the order reference becomes NULL, cancellation fails,
+   and the expiry sweep reports checked=1, cancelled=0, failed=1. The order remains
+   pending_payment. For an order with other surviving variants, their reservations
+   cannot be released either because the whole cancellation rolls back.
+
+   Evidence: reproduced against PostgreSQL through the actual product save service.
+   The same restoration requirement is used after an accepted paid-order reversal;
+   that related paid-order failure was established by code inspection, not a
+   separate provider/reversal reproduction.
+
+   Fix direction for approval: preserve ordered variants or reject destructive
+   removal while orders still need them; define safe stock restoration semantics.
+
+2. P1 - Failed order recovery can permanently trap checkout in the current tab
+
+   Locations:
+   frontend/src/features/checkout/hooks/useOrderPayment.js:79
+   frontend/src/features/checkout/components/CheckoutOrder.jsx:21
+   frontend/src/features/checkout/components/CheckoutOrder.jsx:41
+
+   Initial order submission saves its input/key before the request. If that request
+   fails without an HTTP response, the intent stays available for safe recovery.
+   However, if Recover order subsequently receives a definite 400/404/409 because
+   the cart price, stock, or address changed, the checking mutation keeps the old
+   intent and input. There is no order, so closed is false and the UI does not offer
+   Start a new checkout. Revisiting checkout keeps selecting this recovery screen.
+
+   Reproduction: reject initial order creation with a network error, then reject
+   recovery with a total-changed 409. hasIntent remains true, hasOrder false, and
+   the old total stays in sessionStorage. Repeated recovery submits the same input.
+
+   Evidence: reproduced with the checkout hook; verified the missing reset path in
+   CheckoutOrder. Clearing browser storage is currently an out-of-band workaround.
+
+   Fix direction for approval: distinguish definitive recovery rejection from an
+   uncertain request and expose a safe way to return to a fresh checkout.
+
+3. P2 - Checkout can display one saved card while submitting another token
+
+   Location: frontend/src/features/checkout/components/CheckoutPayment.jsx:17
+
+   If the selected card disappears or expires, the displayed card falls back to
+   the first available card. The effect only updates selection when it is null;
+   an existing invalid selection therefore keeps its previous token.
+
+   Reproduction: render checkout with paymentMethodToken=removed-card while the
+   refreshed saved-card list contains only valid-card. The valid card's masked
+   details are displayed, but onChange is never called and payment still uses the
+   removed token. The backend rejects it rather than charging the displayed card.
+
+   Evidence: reproduced with the actual CheckoutPayment component.
+
+   Fix direction for approval: reconcile invalid selections with the displayed
+   choice, or require the shopper to explicitly choose an available card again.
+
+4. P2 - Existing unpaid orders cannot be resumed outside their saved checkout tab
+
+   Locations:
+   frontend/src/features/orders/components/OrderCard.jsx:23
+   frontend/src/features/checkout/hooks/useOrderPayment.js:10
+   frontend/src/app/router.jsx:42
+
+   The only payment-recovery order ID comes from per-user sessionStorage. Order
+   history disables View order information for pending-payment orders and provides
+   no Pay/resume link. There is no route that initializes checkout for an existing
+   unpaid order ID.
+
+   Reproduction: create a pending order, then use a fresh browser session without
+   its checkout sessionStorage. Sign into the same account and open Orders. The
+   pending order is visible, but there is no payment action. Opening /checkout
+   starts from the current cart, which order placement already cleared.
+
+   Evidence: confirmed by tracing the router, order actions, and checkout state.
+   This is a missing recovery flow; no live cross-browser payment was attempted.
+
+   Fix direction for approval: add an authenticated order-specific resume route
+   and action that loads the server-owned order instead of creating another one.
+
+5. P2 - Order confirmation emails send customers to a nonexistent route
+
+   Locations:
+   backend/workers/email.processor.js:65
+   frontend/src/app/router.jsx:60
+
+   Order emails link to <APP_ORIGIN>/orders, but order history is /account/orders.
+   The /orders URL reaches Page not found. The email also says customers can
+   complete payment from their orders, which finding 4 shows is unavailable.
+
+   Evidence: inspected the generated email template and reproduced /orders
+   rendering Page not found with the actual application router.
+
+   Fix direction for approval: correct the link and align the email's payment
+   instructions with an implemented recovery flow.
+
+6. P2 - Zero-priced products can create orders that cannot complete checkout
+
+   Locations:
+   backend/modules/products/product.validation.js:67
+   backend/modules/orders/order.service.js:46
+   backend/modules/payments/order-payment.service.js:92
+
+   Admin validation allows priceMinor=0, the catalog/cart accept that product, and
+   order creation allows a zero total. The only payment-completion path rejects
+   totals <=0. There is no separate zero-total order completion path.
+
+   Reproduction: save a zero-priced active variant and create a zero-total pending
+   order. payForOrder returns 409 "Card payment requires an order total greater
+   than zero." No payment attempt is created and the order stays unpaid.
+
+   Evidence: reproduced the accepted product and rejected payment in PostgreSQL;
+   traced the order creation and frontend payment requirements.
+
+   Fix direction for approval: either reject zero prices for purchasable products
+   or implement a transactional zero-total completion flow without card charging.
+
+7. P2 - Valid product prices and quantities can overflow the order total columns
+
+   Locations:
+   backend/modules/products/product.validation.js:67
+   backend/modules/orders/order.service.js:46
+   backend/modules/orders/order.repository.js:12
+   backend/migrations/010_orders.sql:7
+
+   A unit price can be as large as 2,147,483,647 minor units, and cart quantity can
+   exceed one. The calculated subtotal is a JavaScript number, while order totals
+   are PostgreSQL integer columns. No supported-total range check occurs before
+   insertion. A valid cart can therefore fail checkout with an internal 500.
+
+   Reproduction: use unit price 2,147,483,647 and quantity 2; submit expected total
+   4,294,967,294. createOrder throws PostgreSQL 22003, integer out of range. The
+   transaction rolls back, preserving the cart, but the user cannot place it.
+
+   Evidence: reproduced using the actual product, cart, and order database paths.
+
+   Fix direction for approval: agree on an order amount limit and validate it
+   consistently, or migrate total columns and number handling to a larger range.
+
+8. P2 - Valid final option-name swaps are rejected during product replacement
+
+   Locations:
+   backend/modules/products/product.write.repository.js:83
+   backend/migrations/003_dynamic_options.sql:37
+
+   Product replacement updates retained option names one row at a time. Their
+   normalized-name unique index is immediate. Swapping the labels of two retained
+   option IDs is valid in the final submitted graph, but the first UPDATE collides
+   with the other row's old label and the entire save returns 409.
+
+   Reproduction: save options A=Size and B=Color; submit A=Color and B=Size with
+   the current product version and otherwise unchanged valid selections. Saving
+   fails with 409 and the original labels remain.
+
+   Evidence: reproduced through the actual admin save service and PostgreSQL.
+
+   Fix direction for approval: handle renaming of retained unique labels in stages
+   or use an appropriate deferred uniqueness strategy. Retained value/SKU swaps
+   have similar write patterns, but were not separately reproduced in this audit.
+
+9. P3 - Reloading a declined attempt incorrectly keeps checkout in uncertainty
+
+   Locations:
+   frontend/src/features/checkout/hooks/useOrderPayment.js:14
+   frontend/src/features/checkout/hooks/useOrderPayment.js:18
+   frontend/src/features/checkout/components/CheckoutOrder.jsx:22
+
+   uncertainty is initialized from the stored paymentKey. A successful GET showing
+   payment.status=declined does not run accept(), so uncertainty stays true even
+   though the server has returned a definitive decline. The UI offers another
+   payment method in its message while suppressing the actual payment controls.
+   Manually checking status again clears the condition.
+
+   Reproduction: preload an order ID/payment key, return a declined payment from
+   fetchOrderPayment, and reload checkout. isSuccess=true and status=declined, but
+   uncertain remains true.
+
+   Evidence: reproduced with the actual checkout hook.
+
+   Fix direction for approval: synchronize recovery state with authoritative
+   query results while preserving uncertainty for genuinely unresolved attempts.
+
+10. P3 - Product details still say the implemented checkout is unavailable
+
+    Location:
+    frontend/src/features/products/components/details/ProductDetails.jsx:38
+
+    The product page says "Checkout is not available yet", "This demo does not
+    accept orders yet", and "Purchasing isn't available yet". The header, cart,
+    checkout routes, order API, and sandbox payment flow now support test orders.
+    These messages contradict the available sandbox shopping flow.
+
+    Evidence: static inspection of rendered copy and implemented checkout paths.
+
+    Fix direction for approval: replace obsolete statements with consistent,
+    accurate sandbox-store wording. README also contains obsolete phase notes.
+
+Verification results and unresolved test failures
+
+- npm run lint: passed.
+- npm run build: passed. Vite reported an initial JavaScript chunk of approximately
+  873 kB (233 kB gzip); this is a performance warning, not a demonstrated defect.
+- Initial backend suite: 342 reported tests; 338 passed, 2 failed, 2 skipped.
+  The two failures are one failing leaf test and its containing parent, not two
+  independent bugs. The leaf is backend/tests/dynamic-options.test.js:783,
+  "bounded large configurations fit the admin parser and public detail contract",
+  which ended with read ECONNRESET. Running that file alone reproduced the same
+  failure (15 passed, 2 failed including the parent).
+- A separate minimal isolated reproduction successfully saved/read 250 variants
+  through both the service and HTTP API, and correctly rejected 251 variants.
+  Therefore the existing test failure remains unresolved; do not assume every
+  250-variant request fails or claim the parser/database is the established cause.
+- Initial frontend suite: 225/228 passed. Three failures involved a missing Profile
+  heading, a missing product heading, and a five-second product-creation timeout.
+  All three files passed when rerun with --maxWorkers=1 (49/49 tests).
+- Full frontend run with --maxWorkers=1: 231/231 passed, comprising all 228 existing
+  tests plus the three temporary reproduction checks present in that run. These
+  results support a concurrency/timing-related test reliability issue rather than
+  confirmed functional failures for those three original tests.
+- Final focused frontend checks: 4/4 passed, asserting the observed defects in
+  findings 2, 3, 5, and 9. A passing reproduction here confirms current bad behavior;
+  it does not mean the application bug has been fixed.
+- Focused backend run: 7 reported tests passed (one parent plus six children),
+  including the four reproductions for findings 1, 6, 7, and 8 and the two successful
+  large-configuration diagnostic checks.
+- Existing Redis delivery integration checks were skipped by their opt-in setup.
+  No real SMTP messages, payment-provider charges/refunds, or geocoding requests
+  were sent. Browser visual/mobile inspection and a hosted-provider end-to-end
+  payment run were not performed.
+
+Local evidence logs (ignored by git)
+
+audit-tests.log                 Initial backend suite
+audit-dynamic-tests.log         Isolated repeat of failing backend test file
+audit-frontend-tests.log        Initial frontend suite
+audit-frontend-recheck.log      The three frontend files rerun with one worker
+audit-frontend-serial.log       Full frontend suite with one worker
+audit-repros.log                Final focused frontend defect checks
+audit-backend-repros.log        Final focused backend checks and HTTP diagnostics
+
+Suggested fix order after approval: 1, 2, 3, then 4 and 5 together, followed by
+6-10. Investigate the backend ECONNRESET and default test-runner timing failures
+alongside the affected feature fixes. No fixes have been applied.

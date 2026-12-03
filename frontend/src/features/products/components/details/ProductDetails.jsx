@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Rating, ProductReviews } from '../../../reviews';
 import { Link } from 'react-router-dom';
 import { useProduct } from '../../hooks/useProduct';
 import { formatCurrency } from '../../../../utils/formatCurrency';
@@ -25,6 +26,7 @@ function ProductInformation({ product }) {
       <section className="product-information" aria-labelledby="product-title">
         <Link to={categoryPath} className="product-category-link">{product.category.name}</Link>
         <h1 id="product-title">{product.name}</h1>
+        <a className="product-rating-link" href="#reviews"><Rating summary={product.reviewSummary} /></a>
         {selected ? <>
           <p className="detail-price" aria-live="polite">{formatCurrency(selected.priceMinor)}</p>
           <p className={`stock-status detail-stock${selected.inStock ? ' available' : ''}`} role="status">
@@ -50,6 +52,7 @@ function ProductInformation({ product }) {
       ]} />
       <aside className="demo-note"><strong>Explore the demo catalog</strong><p>These are sample products and prices. Purchasing isn’t available yet.</p></aside>
     </section>
+    <ProductReviews product={product} />
     <RelatedProducts product={product} />
   </>;
 }

@@ -3,3 +3,5 @@ export { AdminProductEditor } from "./components/product-editor/AdminProductEdit
 export { AdminOrderList } from './components/orders/AdminOrderList';
 export { AdminOrderDetails } from './components/orders/AdminOrderDetails';
 export { AdminDashboard } from './components/dashboard/AdminDashboard';
+export { AdminUserList } from './components/users/AdminUserList';
+export { AdminUserDetails } from './components/users/AdminUserDetails';

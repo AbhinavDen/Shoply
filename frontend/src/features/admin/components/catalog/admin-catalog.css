@@ -1,16 +1,3 @@
-.admin-catalog-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 24px;
-  margin-bottom: 24px;
-}
-.admin-catalog-heading .button {
-  flex-shrink: 0;
-}
-.admin-catalog-heading p {
-  margin: 0;
-}
 .admin-catalog-table {
   border: 1px solid var(--color-border);
   border-radius: var(--admin-radius-card);
@@ -256,10 +243,5 @@
     font-size: 11px;
     font-weight: 500;
     margin-bottom: 4px;
-  }
-  .admin-catalog-heading {
-    align-items: flex-start;
-    flex-wrap: wrap;
-    gap: 16px;
   }
 }

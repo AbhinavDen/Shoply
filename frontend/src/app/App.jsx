@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState } from "react";
-import { createBrowserRouter, RouterProvider } from "react-router-dom";
+import { createBrowserRouter, RouterProvider, ScrollRestoration } from "react-router-dom";
 import { AppRoutes } from "./router";
 
 export default function App() {
@@ -30,6 +30,7 @@ function AppContent() {
       </a>
 
       <AppRoutes loadingFallback={loadingFallback} />
+      <ScrollRestoration />
     </>
   );
 }

@@ -6,6 +6,13 @@ import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { ProductDetails } from "../src/features/products";
 import { AdminProductEditor } from "../src/features/admin";
 
+// Review fetching and moderation have their own integration tests. Keep these
+// catalog form tests focused on product requests and unsaved-edit behavior.
+vi.mock('../src/features/reviews', async (importOriginal) => ({
+  ...await importOriginal(),
+  AdminReviews: () => <section aria-label="Product reviews" />,
+}));
+
 const categoryId = "10000000-0000-4000-8000-000000000001";
 function product(names = ["RAM", "Storage"]) {
   const options = names.map((name, i) => ({

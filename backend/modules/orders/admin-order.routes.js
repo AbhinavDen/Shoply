@@ -9,5 +9,6 @@ router.use(requireAuth, requireRole('admin'));
 router.get('/', controller.list);
 router.get('/:orderId', controller.read);
 router.post('/:orderId/ship', protectMutation, controller.ship);
+router.post('/:orderId/deliver', protectMutation, controller.deliver);
 router.patch('/:orderId/shipment', protectMutation, controller.correctShipment);
 export default router;

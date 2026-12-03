@@ -79,12 +79,25 @@ test('orders render persisted summaries and clearly disabled future actions', as
   expect(within(card).getByRole('link', { name: 'View order information' })).toHaveAttribute('href', `/checkout/success/${orders[0].id}`);
   expect(within(card).getByRole('link', { name: 'Track order' })).toHaveAttribute('href', `/account/orders/${orders[0].id}/track`);
   expect(within(cancelledCard).queryByRole('link', { name: 'Track order' })).not.toBeInTheDocument();
-  for (const name of ['Invoice', 'Write a product review']) {
+  for (const name of ['Invoice']) {
     expect(within(card).getByRole('button', { name })).toBeDisabled();
   }
+  expect(screen.queryByText('Reviews are coming soon.')).not.toBeInTheDocument();
   expect(within(card).getByRole('button', { name: 'Cancel order' })).toBeEnabled();
   expect(screen.getByRole('button', { name: 'Buy again' })).toBeDisabled();
   expect(screen.getByRole('button', { name: 'View transactions' })).toBeDisabled();
+});
+
+test('delivered order items link to the matching product review section', async () => {
+  currentOrders[0].status = 'delivered';
+  currentOrders[0].items[0].productId = 'product-1';
+  render(<App />);
+  const action = await screen.findByRole('link', { name: 'Write a review' });
+  expect(action).toHaveAttribute('href', '/products/product-1?review=write#reviews');
+  expect(action.closest('.order-history-actions')).toBeTruthy();
+  expect(screen.getByRole('heading', { name: 'Delivered' })).toHaveClass('order-status-delivered');
+  expect(screen.getByRole('link', { name: 'Brown buckle belt' })).toHaveAttribute('href', '/products/product-1');
+  expect(screen.getByRole('link', { name: 'My reviews' })).toHaveAttribute('href', '/account/reviews');
 });
 
 test('track order navigation preserves the account layout and shows a clearly static preview', async () => {
@@ -183,6 +196,31 @@ test('shipped tracking shows saved carrier, shipment date and working copy witho
   expect(await screen.findByText('Tracking number copied.')).toBeVisible();
   expect(fetch.mock.calls.every(([, options]) => !options.method || options.method === 'GET')).toBe(true);
   writeText.mockRestore();
+});
+
+test.each(['2026-12-03T12:00:00Z', null])('delivered tracking completes progress and timeline with an honest delivery date: %s', async (deliveredAt) => {
+  currentOrders[0].status = 'delivered';
+  currentOrders[0].shipment = { carrier: 'PostNord', trackingNumber: 'SAVED-123', shippedAt: '2026-11-27T12:00:00Z', deliveredAt };
+  window.history.replaceState({}, '', `/account/orders/${orders[0].id}/track`);
+  render(<App />);
+  expect(await screen.findByRole('heading', { name: 'Your order is marked as delivered' })).toBeVisible();
+  expect(screen.queryByText('Estimated delivery: to be announced')).not.toBeInTheDocument();
+  const steps = screen.getByRole('list', { name: 'Delivery progress' });
+  expect(within(steps).getAllByText('Completed')).toHaveLength(4);
+  expect(within(steps).getByText('Delivered').closest('li')).toHaveClass('track-step-complete');
+  const timeline = screen.getByRole('list', { name: 'Saved shipment events' });
+  const deliveredEvent = within(timeline).getByRole('heading', { name: 'Delivered' }).closest('li');
+  expect(deliveredEvent).toHaveClass('track-timeline-complete');
+  expect(within(timeline).queryByText('Pending')).not.toBeInTheDocument();
+  if (deliveredAt) {
+    expect(within(deliveredEvent).getByText('3 December 2026')).toHaveAttribute('dateTime', deliveredAt);
+    expect(screen.getByText(/Delivery recorded on/)).toBeVisible();
+  } else {
+    expect(within(deliveredEvent).getByText('Delivery date not recorded.')).toBeVisible();
+    expect(deliveredEvent.querySelector('time')).toBeNull();
+  }
+  expect(screen.getByText('Not recorded', { exact: true })).toBeVisible();
+  expect(screen.queryByText('(placeholder)')).not.toBeInTheDocument();
 });
 
 test('tracking copy failure offers manual copying without changing shipment status', async () => {

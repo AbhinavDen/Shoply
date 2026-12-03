@@ -1,4 +1,5 @@
 import { Button } from "../../../../components/ui/Button";
+import { AdminReviews } from "../../../reviews";
 import { useAdminProduct, useAdminCategories } from "../../hooks/useAdminProduct";
 import { ProductCreateForm } from "../product-create/ProductCreateForm";
 import { ProductEditForm } from "./ProductEditForm";
@@ -24,12 +25,15 @@ export function AdminProductEditor({ id }) {
       </div>
     );
   return id ? (
-    <ProductEditForm
-      key={id || "new"}
-      id={id}
-      initial={product.data?.product}
-      categories={categories.data.items}
-    />
+    <>
+      <ProductEditForm
+        key={id}
+        id={id}
+        initial={product.data?.product}
+        categories={categories.data.items}
+      />
+      <AdminReviews key={`reviews-${id}`} product={product.data.product} />
+    </>
   ) : (
     <ProductCreateForm categories={categories.data.items} />
   );

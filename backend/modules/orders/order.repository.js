@@ -1,6 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { query } from '../../db/db.js';
 
+export async function findReviewPurchase(userId, productId) {
+  const { rows } = await query(`SELECT oi.id FROM order_items oi JOIN orders o ON o.id=oi.order_id
+    WHERE o.user_id=$1 AND oi.product_id=$2 AND o.status='delivered'
+      AND oi.quantity > oi.cancelled_quantity ORDER BY o.created_at, oi.id LIMIT 1`, [userId, productId]);
+  return rows[0] || null;
+}
+
 export async function readOrderEmailRecipient(client, userId) {
   const { rows: [user] } = await client.query('SELECT email FROM users WHERE id = $1', [userId]);
   return user.email;
@@ -24,9 +31,9 @@ export async function insertOrderItems(client, orderId, items) {
     // Cart options are display text; preserve that text in the JSON snapshot.
     const options = item.options ? { description: item.options } : {};
     const { rows } = await client.query(`INSERT INTO order_items
-      (id, order_id, product_variant_id, product_name, sku, options, quantity, unit_price_minor)
-      VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8)
-      RETURNING *`, [randomUUID(), orderId, item.variantId, item.name, item.sku,
+      (id, order_id, product_id, product_variant_id, product_name, sku, options, quantity, unit_price_minor)
+      VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9)
+      RETURNING *`, [randomUUID(), orderId, item.productId, item.variantId, item.name, item.sku,
       JSON.stringify(options), item.quantity, item.priceMinor]);
     saved.push(rows[0]);
   }
@@ -37,14 +44,14 @@ export async function findOrderByIdempotencyKey(userId, idempotencyKey, run = qu
   const { rows } = await run(`
     SELECT id, status, currency, subtotal_minor, delivery_minor, total_minor,
       delivery_address, request_hash, expires_at, created_at, updated_at,
-      shipping_carrier, tracking_number, shipped_at
+      shipping_carrier, tracking_number, shipped_at, delivered_at
     FROM orders WHERE user_id = $1 AND idempotency_key = $2`, [userId, idempotencyKey]);
   return rows[0];
 }
 
 export async function readOrderItems(orderId, run = query) {
   const { rows } = await run(`
-    SELECT id, product_variant_id, product_name, sku, options, quantity,
+    SELECT id, product_id, product_variant_id, product_name, sku, options, quantity,
       cancelled_quantity, unit_price_minor
     FROM order_items WHERE order_id = $1 ORDER BY id`, [orderId]);
   return rows;
@@ -109,7 +116,7 @@ export async function listOrders(userId, { q, period, tab, page }) {
   const term = `%${q.replace(/[\\%_]/g, '\\$&')}%`;
   const { rows } = await query(`WITH matching AS (
     SELECT id, status, currency, subtotal_minor, delivery_minor, total_minor,
-      delivery_address, created_at, expires_at, shipping_carrier, tracking_number, shipped_at FROM orders o
+      delivery_address, created_at, expires_at, shipping_carrier, tracking_number, shipped_at, delivered_at FROM orders o
     WHERE user_id = $1
       AND ($2::integer IS NULL OR created_at >= now() - make_interval(months => $2::integer))
       AND ($3 = 'all' OR status IN ('pending_payment', 'paid', 'confirmed'))

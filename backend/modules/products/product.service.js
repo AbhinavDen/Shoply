@@ -2,12 +2,15 @@ import * as repository from "./product.repository.js";
 import { image, category } from "./product.mapper.js";
 import { httpError } from "../../shared/errors.js";
 import { pool } from "../../db/db.js";
+import { getReviewSummaries } from '../reviews/index.js';
 
 export async function getProducts(filters) {
   const { items, total } = await repository.listProducts(filters);
+  const ratings = await getReviewSummaries(items.map((item) => item.id));
   return {
     items: items.map((row) => ({
       id: row.id,
+      reviewSummary: ratings[row.id] || { count: 0, average: null },
       slug: row.slug,
       name: row.name,
       category: category(row),
@@ -36,9 +39,11 @@ export async function getProduct(id, admin = false) {
     const variants = await repository.findVariants(id, admin, run);
     const images = await repository.findImages(id, admin, run);
     const options = await repository.findOptions(id, run);
+    const ratings = await getReviewSummaries([id], run);
     const result = {
       product: {
         id: product.id,
+        reviewSummary: ratings[id] || { count: 0, average: null },
         slug: product.slug,
         name: product.name,
         description: product.description,

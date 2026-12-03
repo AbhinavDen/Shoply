@@ -53,7 +53,7 @@ test('order writes and cart clearing share the caller transaction', async (t) =>
     idempotencyKey: randomUUID(), requestHash: 'test-request-hash',
     expiresAt: new Date(Date.now() + 15 * 60 * 1000),
   };
-  const item = { variantId, name: "Original O'Connor cup", sku: 'CUP',
+  const item = { productId, variantId, name: "Original O'Connor cup", sku: 'CUP',
     options: 'Color: White', quantity: 2, priceMinor: 1250 };
 
   for (const finish of ['ROLLBACK', 'COMMIT']) {
@@ -71,6 +71,7 @@ test('order writes and cart clearing share the caller transaction', async (t) =>
         assert.equal(order.total_minor, 2500);
         assert.equal(order.idempotency_key, input.idempotencyKey);
         assert.equal(order.request_hash, input.requestHash);
+        assert.equal(saved.product_id, productId);
         assert.equal(saved.product_variant_id, variantId);
         assert.equal(saved.product_name, item.name);
         assert.equal(saved.sku, item.sku);

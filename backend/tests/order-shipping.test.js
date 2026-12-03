@@ -31,7 +31,7 @@ test('shipping is authorized, atomic, retry-safe and coordinated with cancellati
   });
   await migrate();
   const { default: app } = await import('../app.js');
-  const { shipAdminOrder } = await import('../modules/orders/admin-order.service.js');
+  const { shipAdminOrder, deliverAdminOrder } = await import('../modules/orders/admin-order.service.js');
   const { cancelOwnedOrder } = await import('../modules/orders/order.service.js');
   const staff = request.agent(app), customer = request.agent(app), other = request.agent(app);
   async function post(agent, path, body) {
@@ -151,6 +151,80 @@ test('shipping is authorized, atomic, retry-safe and coordinated with cancellati
     const { id } = await fixture();
     await assert.rejects(shipAdminOrder(id, randomUUID(), shipment));
     assert.equal((await unchanged(id)).status, 'paid');
+  });
+  await t.test('delivery requires admin authorization, CSRF, a valid ID and an empty body', async () => {
+    const { id } = await fixture();
+    await shipAdminOrder(id, staffId, shipment);
+    const path = `/api/admin/orders/${id}/deliver`;
+    await request(app).post(path).send({}).expect(401);
+    assert.equal((await post(customer, path, {})).status, 403);
+    await staff.post(path).set('Origin', env.appOrigin).send({}).expect(403);
+    const csrf = await staff.get('/api/auth/csrf').expect(200);
+    await staff.post(path).set('Origin', 'https://foreign.example')
+      .set('X-CSRF-Token', csrf.body.csrfToken).send({}).expect(403);
+    await staff.post(path).set('Origin', env.appOrigin).set('X-CSRF-Token', csrf.body.csrfToken)
+      .type('json').send('null').expect(400);
+    for (const body of [[], { status: 'delivered' }, { deliveredBy: ownerId }, { deliveredAt: '2026-01-01' }]) {
+      assert.equal((await post(staff, path, body)).status, 400);
+    }
+    assert.equal((await post(staff, '/api/admin/orders/invalid/deliver', {})).status, 400);
+    assert.equal((await post(staff, `/api/admin/orders/${randomUUID()}/deliver`, {})).status, 404);
+    const { rows: [saved] } = await pool.query('SELECT status, delivered_at, delivered_by FROM orders WHERE id = $1', [id]);
+    assert.deepEqual(saved, { status: 'shipped', delivered_at: null, delivered_by: null });
+  });
+  await t.test('only recorded shipments can become delivered', async () => {
+    for (const status of ['pending_payment', 'paid', 'confirmed', 'cancelled', 'expired', 'shipped']) {
+      const { id } = await fixture({ status });
+      assert.equal((await post(staff, `/api/admin/orders/${id}/deliver`, {})).status, 409);
+      assert.equal((await unchanged(id)).status, status);
+    }
+  });
+  await t.test('delivery persists the actor/date and reaches admin and owned customer reads', async () => {
+    const { id } = await fixture();
+    await shipAdminOrder(id, staffId, shipment);
+    const { rows: [before] } = await pool.query('SELECT * FROM orders WHERE id = $1', [id]);
+    const { rows: itemsBefore } = await pool.query('SELECT * FROM order_items WHERE order_id = $1', [id]);
+    const response = await post(staff, `/api/admin/orders/${id}/deliver`, {});
+    assert.equal(response.status, 200);
+    assert.equal(response.body.order.status, 'delivered');
+    assert.equal(response.body.order.shipment.deliveredBy, staffId);
+    const { rows: [after] } = await pool.query('SELECT * FROM orders WHERE id = $1', [id]);
+    assert.equal(after.delivered_at.toISOString(), response.body.order.shipment.deliveredAt);
+    assert.equal(after.delivered_by, staffId);
+    const { status, delivered_at, delivered_by, updated_at, ...preserved } = after;
+    assert.equal(status, 'delivered');
+    assert.ok(delivered_at && delivered_by && updated_at);
+    assert.deepEqual({ ...before, ...preserved }, before);
+    assert.deepEqual((await pool.query('SELECT * FROM order_items WHERE order_id = $1', [id])).rows, itemsBefore);
+    const adminRead = await staff.get(`/api/admin/orders/${id}`).expect(200);
+    assert.deepEqual(adminRead.body.order.shipment, response.body.order.shipment);
+    for (const url of [`/api/orders/${id}`, `/api/orders?q=${id}&period=all`]) {
+      const read = await customer.get(url).expect(200);
+      const owned = read.body.order || read.body.orders[0];
+      assert.equal(owned.status, 'delivered');
+      assert.equal(owned.shipment.deliveredAt, response.body.order.shipment.deliveredAt);
+      assert.equal(owned.shipment.deliveredBy, undefined);
+    }
+    await other.get(`/api/orders/${id}`).expect(404);
+  });
+  await t.test('concurrent delivery confirmations and retries retain the first actor/date', async () => {
+    const { id } = await fixture();
+    await shipAdminOrder(id, staffId, shipment);
+    const results = await Promise.all([deliverAdminOrder(id, staffId), deliverAdminOrder(id, staffId)]);
+    assert.deepEqual(results[0], results[1]);
+    const retry = await post(staff, `/api/admin/orders/${id}/deliver`, {});
+    assert.deepEqual(retry.body, JSON.parse(JSON.stringify(results[0])));
+    // Even an internal retry with another actor cannot replace the original record.
+    assert.deepEqual(await deliverAdminOrder(id, ownerId), results[0]);
+  });
+  await t.test('failed delivery writes roll back, and database constraints reject incomplete confirmation', async () => {
+    const { id } = await fixture();
+    await shipAdminOrder(id, staffId, shipment);
+    await assert.rejects(deliverAdminOrder(id, randomUUID()), { code: '23503' });
+    const { rows: [saved] } = await pool.query('SELECT status, delivered_at, delivered_by FROM orders WHERE id = $1', [id]);
+    assert.deepEqual(saved, { status: 'shipped', delivered_at: null, delivered_by: null });
+    await assert.rejects(pool.query('UPDATE orders SET delivered_at = now() WHERE id = $1', [id]), { code: '23514' });
+    await assert.rejects(pool.query('UPDATE orders SET delivered_at = now(), delivered_by = $2 WHERE id = $1', [id, staffId]), { code: '23514' });
   });
   await t.test('shipping waits for the cancellation order lock and observes its committed claim', async () => {
     const { id, paymentId } = await fixture();

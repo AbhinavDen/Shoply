@@ -1,22 +1,17 @@
 import { AdminProductList } from "../../features/admin";
 import { Link } from "react-router-dom";
 import { Icon } from "../../components/ui/Icon";
+import { AdminPageHeader } from "../../components/layout/admin/AdminPageHeader";
 
 export default function AdminProductsPage() {
   return (
     <main className="admin-products">
-      <div className="admin-catalog-heading">
-        <div>
-          <h1>Products</h1>
-          <p className="muted">
-            Browse your catalog, check stock, and add something new.
-          </p>
-        </div>
+      <AdminPageHeader title="Products" description="Browse your catalog, check stock, and add something new." actions={
         <Link className="button primary" to="/admin/products/new">
           <Icon name="plus" />
           Create product
         </Link>
-      </div>
+      } />
       <AdminProductList />
     </main>
   );

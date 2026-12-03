@@ -2,7 +2,8 @@ name: webshop
 
 services:
   postgres:
-    image: postgres:18
+    # PostgreSQL 18 with pgvector; pin the verified migration image.
+    image: pgvector/pgvector:pg18@sha256:38681dc6eaf55308e2a4c6de392d131652dcfac70e1263e35cd9b5ea3fe39782
     restart: unless-stopped
     environment:
       POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB in .env}
@@ -57,5 +58,8 @@ services:
 
 volumes:
   postgres_data:
+    # Restored and verified from webshop_postgres_data, which remains intact.
+    name: webshop_postgres_pgvector_20261127
+    external: true
   pgadmin_data:
   redis_data:

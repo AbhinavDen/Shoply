@@ -236,6 +236,7 @@ test('orders endpoint validates checkout and creates orders atomically', async (
     });
     assert.equal('requestHash' in order, false);
     assert.equal('idempotencyKey' in order, false);
+    assert.equal((await pool.query('SELECT product_id FROM order_items WHERE id = $1', [order.items[0].id])).rows[0].product_id, productId);
     assert.equal((await pool.query('SELECT quantity FROM inventory WHERE variant_id = $1', [variantId])).rows[0].quantity, 0);
     assert.deepEqual((await pool.query('SELECT id FROM cart_items')).rows, [{ id: itemIds[1] }]);
     const replay = await post(customer, '/api/orders', body, key);

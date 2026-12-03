@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Rating } from '../../../reviews';
 import { Icon } from "../../../../components/ui/Icon";
 import { Link } from "react-router-dom";
 import { formatCurrency } from "../../../../utils/formatCurrency";
@@ -27,6 +28,7 @@ export function ProductCard({ product, headingLevel: Heading = 'h2' }) {
         <div className="product-card-body">
           <p className="product-category">{product.category.name}</p>
           <Heading>{product.name}</Heading>
+          <Rating summary={product.reviewSummary} />
           <p className="product-price">
             {product.hasPriceRange && (
               <span className="price-prefix">From </span>

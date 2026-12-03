@@ -1,5 +1,16 @@
 import { query } from '../../db/db.js';
 
+export async function readUserOrderOverview(userId, database) {
+  const { rows: [summary] } = await database.query(`SELECT
+    (SELECT count(*)::int FROM orders WHERE user_id = $1) AS "orderCount",
+    EXISTS(SELECT 1 FROM orders WHERE shipped_by = $1) OR
+      EXISTS(SELECT 1 FROM shipment_corrections WHERE changed_by = $1) OR
+      EXISTS(SELECT 1 FROM orders WHERE delivered_by = $1) AS "hasShipmentHistory"`, [userId]);
+  const { rows: orders } = await database.query(`SELECT id, status, total_minor AS "totalMinor", currency, created_at AS "createdAt"
+    FROM orders WHERE user_id = $1 ORDER BY created_at DESC, id DESC LIMIT 10`, [userId]);
+  return { ...summary, orders };
+}
+
 // Only safe display fields leave this query: no credentials or provider tokens.
 const summarySql = `SELECT o.id, o.status, o.currency, o.total_minor, o.created_at,
   u.id AS customer_id, u.first_name, u.last_name, u.email,
@@ -31,7 +42,7 @@ export async function listAdminOrders({ q, status, paymentStatus, page }) {
 export async function findAdminOrder(orderId) {
   const { rows } = await query(`SELECT summary.*, o.subtotal_minor, o.delivery_minor,
     o.delivery_address, o.updated_at, o.shipping_carrier, o.tracking_number,
-    o.shipped_at, o.shipped_by, o.shipment_version FROM (${summarySql}) summary
+    o.shipped_at, o.shipped_by, o.shipment_version, o.delivered_at, o.delivered_by FROM (${summarySql}) summary
     JOIN orders o ON o.id = summary.id WHERE summary.id = $1`, [orderId]);
   return rows[0];
 }
@@ -58,6 +69,13 @@ export async function saveOrderShipment(client, orderId, adminId, { carrier, tra
     shipping_carrier = $2, tracking_number = $3, shipped_at = now(), shipped_by = $4,
     shipment_version = 1, updated_at = now() WHERE id = $1 AND status IN ('paid', 'confirmed') RETURNING *`,
   [orderId, carrier, trackingNumber, adminId]);
+  return rows[0];
+}
+
+export async function saveOrderDelivery(client, orderId, adminId) {
+  const { rows } = await client.query(`UPDATE orders SET status = 'delivered',
+    delivered_at = clock_timestamp(), delivered_by = $2, updated_at = clock_timestamp()
+    WHERE id = $1 AND status = 'shipped' AND shipped_at IS NOT NULL RETURNING *`, [orderId, adminId]);
   return rows[0];
 }
 

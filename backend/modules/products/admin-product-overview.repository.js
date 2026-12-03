@@ -11,10 +11,13 @@ export async function readProductOverview() {
     count(*) FILTER (WHERE i.quantity BETWEEN 1 AND 5)::integer AS low_stock
     FROM product_variants v JOIN products p ON p.id = v.product_id
     LEFT JOIN inventory i ON i.variant_id = v.id WHERE v.active AND p.status = 'active'`);
-  const { rows: items } = await query(`SELECT p.id AS product_id, p.name, v.sku, COALESCE(i.quantity, 0) AS quantity
+  const { rows: items } = await query(`SELECT product_id, name, sku, quantity FROM (
+    SELECT p.id AS product_id, p.name, v.sku, v.id, COALESCE(i.quantity, 0) AS quantity,
+      row_number() OVER (PARTITION BY (COALESCE(i.quantity, 0) = 0)
+        ORDER BY COALESCE(i.quantity, 0), p.name, v.id) AS group_position
     FROM product_variants v JOIN products p ON p.id = v.product_id
     LEFT JOIN inventory i ON i.variant_id = v.id
     WHERE v.active AND p.status = 'active' AND COALESCE(i.quantity, 0) <= 5
-    ORDER BY COALESCE(i.quantity, 0), p.name, v.id LIMIT 5`);
+    ) alerts WHERE group_position <= 5 ORDER BY quantity, name, id`);
   return { ...totals, ...stock, items };
 }

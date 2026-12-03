@@ -5,6 +5,7 @@ import { pool } from '../../db/db.js';
 import { httpError } from '../../shared/errors.js';
 import { queueNotification } from '../../shared/notifications.js';
 import * as repository from './order.repository.js';
+export const getReviewPurchase = repository.findReviewPurchase;
 import { orderReservationMinutes } from './order.constants.js';
 import { hasBlockingPaymentAttempt } from '../payments/index.js';
 import { findCancellation } from './cancellation.repository.js';
@@ -94,7 +95,7 @@ export async function listOrders(userId, filters) {
       deliveryAddress: order.delivery_address, createdAt: order.created_at, expiresAt: order.expires_at,
       shipment: shipmentSummary(order),
       items: order.items.map((item) => ({
-        id: item.id, name: item.product_name, sku: item.sku, options: item.options,
+        id: item.id, productId: item.product_id, name: item.product_name, sku: item.sku, options: item.options,
         quantity: item.quantity, unitPriceMinor: item.unit_price_minor,
         image: byVariant.get(item.product_variant_id) || null,
       })),

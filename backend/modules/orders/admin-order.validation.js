@@ -28,6 +28,12 @@ export function validateShipment(body) {
   return result.data;
 }
 
+export function validateDelivery(body) {
+  if (!z.object({}).strict().safeParse(body).success) {
+    throw httpError(400, 'Delivery confirmation requires an empty JSON object.');
+  }
+}
+
 export function validateShipmentCorrection(body, requestId) {
   const schema = shipmentSchema.extend({
     reason: z.string().trim().min(1).max(500),

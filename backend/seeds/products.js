@@ -1,4 +1,6 @@
-// Fictional development products. These are not supplier specifications or offers.
+import { shoeProducts } from "./shoes.js";
+
+// Development catalog. Prices and stock are not supplier offers.
 export const categories = [
   { slug: "shoes", name: "Shoes" },
   { slug: "accessories", name: "Accessories" },
@@ -7,6 +9,7 @@ export const categories = [
 ];
 
 export const products = [
+  ...shoeProducts,
   {
     slug: "everyday-white-sneaker",
     name: "Everyday white sneaker",

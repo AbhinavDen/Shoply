@@ -4,6 +4,11 @@ import braintree from 'braintree';
 import { pool } from '../../db/db.js';
 import * as repository from './payment.repository.js';
 
+// Only the existence is exposed to user administration, never provider identifiers.
+export async function hasUserPaymentProfile(userId, database = pool) {
+  return !!(await repository.findBraintreeCustomerByUserId(userId, database));
+}
+
 async function findOrCreateVaultCustomer(customerId) {
   const gateway = getBraintreeGateway();
   try {
