@@ -1,0 +1,18 @@
+# Dockerfile-specific ignore replaces the root file; context is the repository root.
+**
+!package.json
+!package-lock.json
+!backend/
+!backend/**
+!frontend/
+!frontend/package.json
+backend/tests
+**/node_modules
+**/dist
+**/.env
+**/.env.*
+**/coverage
+**/*.log
+**/*.pem
+**/*.key
+**/*.dump

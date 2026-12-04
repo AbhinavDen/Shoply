@@ -1,0 +1,54 @@
+# Install into the central Nginx container's existing conf.d mount.
+# Replace shoply.example.com and certificate paths; TLS stays at the central edge.
+log_format shoply_safe '$remote_addr $request_method $uri $server_protocol $status $body_bytes_sent';
+
+server {
+    listen 80;
+    server_name shoply.example.com;
+    access_log /dev/stdout shoply_safe;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl;
+    server_name shoply.example.com;
+    access_log /dev/stdout shoply_safe;
+    ssl_certificate /etc/letsencrypt/live/shoply.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/shoply.example.com/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    server_tokens off;
+
+    # Docker DNS plus variable upstreams survive application container recreation.
+    resolver 127.0.0.11 valid=10s ipv6=off;
+    set $shoply_frontend shoply-frontend:8080;
+    set $shoply_backend shoply-backend:3000;
+
+    client_max_body_size 1m;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_set_header Host $host;
+    # Overwrite incoming forwarding headers: Express trusts exactly this one hop.
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-Host $host;
+    proxy_connect_timeout 5s;
+    proxy_read_timeout 60s;
+
+    add_header X-Content-Type-Options nosniff always;
+    add_header Referrer-Policy strict-origin-when-cross-origin always;
+    add_header X-Frame-Options SAMEORIGIN always;
+
+    # Preserve /api and the original query string; never cache authentication/API data.
+    location = /api {
+        proxy_cache off;
+        proxy_pass http://$shoply_backend$request_uri;
+    }
+    location ^~ /api/ {
+        proxy_cache off;
+        proxy_pass http://$shoply_backend$request_uri;
+    }
+    location / {
+        proxy_pass http://$shoply_frontend$request_uri;
+    }
+}

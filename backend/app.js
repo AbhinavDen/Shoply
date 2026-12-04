@@ -19,8 +19,11 @@ import {
   adminProductRoutes,
 } from "./modules/products/index.js";
 import { catalogLimiter } from "./shared/rateLimits.js";
+import { env } from './config/env.js';
 
 const app = express();
+// The production edge overwrites forwarded headers; direct local traffic trusts none.
+app.set('trust proxy', env.trustProxyHops);
 
 app.disable("x-powered-by");
 app.use(helmet());

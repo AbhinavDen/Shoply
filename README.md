@@ -1491,3 +1491,7 @@ Delivered order items link to the product's review section. **Account → My
 reviews** supports editing and confirmed deletion; **Admin → Reviews** supports
 hiding/restoring with a reason. Successful changes refresh reviews, eligibility,
 product summaries and order queries. Empty, loading and retry states are included.
+
+## Production deployment
+
+See [DEPLOYMENT.md](DEPLOYMENT.md) for the separate production Docker stack using existing Nginx, PostgreSQL and Redis infrastructure. Local development configuration is unchanged.

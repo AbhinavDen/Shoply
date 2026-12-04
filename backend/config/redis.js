@@ -2,8 +2,9 @@ import Redis from 'ioredis';
 import { env } from './env.js';
 
 function createConnection(role) {
-  const { host, port } = env.redis;
-  if (!host || !Number.isInteger(port) || port < 1 || port > 65535) {
+  const { host, port, username, password, db } = env.redis;
+  if (!host || !Number.isInteger(port) || port < 1 || port > 65535
+    || !Number.isInteger(db) || db < 0) {
     throw new Error('Configure REDIS_HOST and a valid REDIS_PORT in .env.');
   }
 
@@ -11,6 +12,9 @@ function createConnection(role) {
   const connection = new Redis({
     host,
     port,
+    username,
+    password,
+    db,
     connectTimeout: 5000,
     // Request handlers should fail promptly; workers should wait for recovery.
     maxRetriesPerRequest: producer ? 1 : null,

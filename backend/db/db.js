@@ -7,7 +7,6 @@ export const pool = new Pool({
   ...env.db,
   connectionTimeoutMillis: 5000,
   idleTimeoutMillis: 30000,
-  max: 10,
 });
 
 pool.on('error', (error) => {

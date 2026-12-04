@@ -1,0 +1,17 @@
+.git
+**/node_modules
+**/dist
+**/.env
+**/.env.*
+**/coverage
+**/.vite
+**/*.log
+**/*.pem
+**/*.key
+**/*.sql.gz
+**/*.dump
+.idea
+.vscode
+docs
+backend/tests
+frontend/tests

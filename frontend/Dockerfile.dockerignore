@@ -1,0 +1,19 @@
+# Root context is required for the npm workspace lockfile and manifests.
+**
+!package.json
+!package-lock.json
+!frontend/
+!frontend/**
+!backend/
+!backend/package.json
+frontend/tests
+**/*.test.js
+**/*.test.jsx
+**/node_modules
+**/dist
+**/.env
+**/.env.*
+**/coverage
+**/*.log
+**/*.pem
+**/*.key

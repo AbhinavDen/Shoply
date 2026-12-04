@@ -13,18 +13,32 @@ if (!process.env.JWT_SECRET || Buffer.byteLength(process.env.JWT_SECRET) < 32) {
 
 const appOrigin = new URL(process.env.APP_ORIGIN || 'http://localhost:5173').origin;
 const production = process.env.NODE_ENV === 'production';
+const trustProxyHops = Number(process.env.TRUST_PROXY_HOPS || 0);
+if (!Number.isInteger(trustProxyHops) || trustProxyHops < 0 || trustProxyHops > 1) {
+  throw new Error('TRUST_PROXY_HOPS must be 0 (direct) or 1 (one trusted reverse proxy).');
+}
+const dbPoolMax = Number(process.env.DB_POOL_MAX || 10);
+if (!Number.isInteger(dbPoolMax) || dbPoolMax < 1 || dbPoolMax > 100) {
+  throw new Error('DB_POOL_MAX must be an integer between 1 and 100.');
+}
 if (production && !appOrigin.startsWith('https://')) {
   throw new Error('APP_ORIGIN must use HTTPS in production.');
 }
 
 export const env = {
   production,
+  host: process.env.HOST?.trim() || '127.0.0.1',
+  trustProxyHops,
   appOrigin,
   jwtSecret: process.env.JWT_SECRET,
   redis: {
     host: process.env.REDIS_HOST?.trim() || '127.0.0.1',
     port: Number(process.env.REDIS_PORT || 6379),
+    username: process.env.REDIS_USERNAME?.trim() || undefined,
+    password: process.env.REDIS_PASSWORD || undefined,
+    db: Number(process.env.REDIS_DB || 0),
   },
+  emailQueuePrefix: process.env.EMAIL_QUEUE_PREFIX?.trim() || 'bull',
   smtp: {
     host: process.env.SMTP_HOST?.trim() || '',
     port: Number(process.env.SMTP_PORT || 587),
@@ -42,7 +56,8 @@ export const env = {
   sessionSeconds: 8 * 60 * 60,
   port: Number(process.env.PORT || 3000),
   db: {
-    host: '127.0.0.1',
+    host: process.env.POSTGRES_HOST?.trim() || '127.0.0.1',
+    max: dbPoolMax,
     port: Number(process.env.POSTGRES_PORT || 5433),
     database: process.env.POSTGRES_DB,
     user: process.env.POSTGRES_USER,

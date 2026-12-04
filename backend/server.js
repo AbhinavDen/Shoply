@@ -7,8 +7,8 @@ import { closeEmailQueue } from './shared/queues/email.queue.js';
 try {
   await connectDB();
   const stopOrderExpiryScheduler = startOrderExpiryScheduler();
-  const server = app.listen(env.port, '127.0.0.1', () => {
-    console.log(`API running at http://localhost:${env.port}`);
+  const server = app.listen(env.port, env.host, () => {
+    console.log(`API listening on ${env.host}:${env.port}`);
   });
 
   server.on('error', async (error) => {

@@ -1,5 +1,6 @@
 import { Queue } from 'bullmq';
 import { createProducerConnection } from '../../config/redis.js';
+import { env } from '../../config/env.js';
 
 export const EMAIL_QUEUE_NAME = 'email';
 
@@ -20,6 +21,7 @@ export function getEmailQueue() {
     // queue = new Queue(EMAIL_QUEUE_NAME, { connection }); // Previous defaults.
     queue = new Queue(EMAIL_QUEUE_NAME, {
       connection,
+      prefix: env.emailQueuePrefix,
       defaultJobOptions: {
         attempts: 3,
         backoff: {
