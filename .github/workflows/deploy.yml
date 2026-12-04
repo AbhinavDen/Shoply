@@ -9,13 +9,13 @@ concurrency:
   group: shoply-production
   cancel-in-progress: false
 
-permissions:
-  contents: read
-  packages: write
-
 jobs:
   build:
     runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+      packages: write
 
     steps:
       - name: Checkout repository
@@ -25,6 +25,8 @@ jobs:
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          set -euo pipefail
+
           OWNER="${GITHUB_REPOSITORY_OWNER,,}"
 
           echo "$GHCR_TOKEN" | docker login ghcr.io \
@@ -40,7 +42,7 @@ jobs:
           docker push ghcr.io/$OWNER/shoply-frontend:$GITHUB_SHA
 
   deploy:
-    if: ${{ vars.DEPLOY_ENABLED == 'true' }}
+    if: ${{ vars.DEPLOY_ENABLED == 'true' && github.ref == 'refs/heads/main' }}
     needs: build
     runs-on: ubuntu-latest
     permissions: {}
@@ -53,32 +55,59 @@ jobs:
         run: |
           mkdir -p ~/.ssh
           chmod 700 ~/.ssh
+
           printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+
           chmod 600 ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/known_hosts
 
       - name: Deploy to VPS
         env:
           VPS_HOST: ${{ vars.VPS_HOST }}
           VPS_USER: ${{ vars.VPS_USER }}
         run: |
+          set -euo pipefail
+
           OWNER="${GITHUB_REPOSITORY_OWNER,,}"
 
           ssh -i ~/.ssh/deploy_key \
             -o StrictHostKeyChecking=yes \
+            -o BatchMode=yes \
             "$VPS_USER@$VPS_HOST" \
             bash -s -- "$OWNER" "$GITHUB_SHA" <<'EOF'
+
           set -euo pipefail
 
           cd /var/www/Shoply
 
+          echo "Fetching release..."
           git fetch origin main
           git checkout --detach "$2"
 
           export GHCR_OWNER="$1"
           export SHOPLY_IMAGE_TAG="$2"
 
+          echo "Pulling Docker images..."
           docker compose -f compose.prod.yaml pull
-          docker compose -f compose.prod.yaml up -d --no-build --wait
+
+          echo "Running database migrations..."
+          docker compose -f compose.prod.yaml run \
+            --rm --no-deps backend \
+            npm run migrate --workspace backend
+
+          echo "Deploying containers..."
+          docker compose -f compose.prod.yaml up \
+            -d --no-build --wait --wait-timeout 120
+
+          echo "Persisting release configuration..."
+          printf 'GHCR_OWNER=%s\nSHOPLY_IMAGE_TAG=%s\n' \
+            "$GHCR_OWNER" "$SHOPLY_IMAGE_TAG" > .env.tmp
+
+          mv .env.tmp .env
+
           docker compose -f compose.prod.yaml ps
+
+          echo "Deployment successful: $SHOPLY_IMAGE_TAG"
+
           EOF
