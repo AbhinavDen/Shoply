@@ -1,7 +1,7 @@
 name: shoply
 
 x-node-service: &node-service
-  image: shoply-backend:${SHOPLY_IMAGE_TAG:-latest}
+  image: ghcr.io/${GHCR_OWNER}/shoply-backend:${SHOPLY_IMAGE_TAG:-latest}
   env_file:
     - .env.production
   init: true
@@ -21,10 +21,7 @@ x-node-service: &node-service
 
 services:
   frontend:
-    image: shoply-frontend:${SHOPLY_IMAGE_TAG:-latest}
-    build:
-      context: .
-      dockerfile: frontend/Dockerfile
+    image: ghcr.io/${GHCR_OWNER}/shoply-frontend:${SHOPLY_IMAGE_TAG:-latest}
     restart: unless-stopped
     read_only: true
     tmpfs:
@@ -46,9 +43,6 @@ services:
 
   backend:
     <<: *node-service
-    build:
-      context: .
-      dockerfile: backend/Dockerfile
     environment:
       NODE_ENV: production
       HOST: 0.0.0.0
