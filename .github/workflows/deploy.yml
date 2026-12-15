@@ -93,7 +93,7 @@ jobs:
 
           echo "Running database migrations..."
           docker compose -f compose.prod.yaml run \
-            --rm --no-deps backend \
+            --rm --no-deps --interactive=false -T backend \
             npm run migrate --workspace backend
 
           echo "Deploying containers..."
