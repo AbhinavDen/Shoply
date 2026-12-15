@@ -20,6 +20,8 @@ beforeEach(() => {
   window.history.replaceState({}, '', `/products/${productId}`);
   vi.stubGlobal('fetch', vi.fn(async (url, options = {}) => {
     if (url === '/api/auth/me') return signedIn ? response({ user: { id: 'customer', firstName: 'Shopper', role: 'customer' } }) : response({ message: 'Sign in' }, 401);
+    if (url === `/api/products/${productId}/reviews/eligibility`) return response({ eligible: false, review: null });
+    if (url.startsWith(`/api/products/${productId}/reviews?`)) return response({ items: [], summary: { count: 0, average: null }, pagination: { page: 1, totalPages: 0 } });
     if (url === '/api/auth/csrf') return response({ csrfToken: 'test-csrf' });
     if (url === '/api/categories') return response({ items: [category] });
     if (url.startsWith('/api/products?')) return response({ items: [], pagination: { page: 1, limit: 5, total: 0, totalPages: 0 } });

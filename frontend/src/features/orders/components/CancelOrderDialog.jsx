@@ -1,3 +1,4 @@
+import { orderReference } from '../../../utils/orderReference';
 import { useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Button } from '../../../components/ui/Button';
@@ -30,7 +31,7 @@ export function CancelOrderDialog({ order }) {
     <Modal open={open} onClose={close} dismissible={!cancel.isPending}
       className="cancel-order-dialog" label="Cancel this order?">
       <h2>Cancel this order?</h2>
-      <p>This will cancel the entire order #{order.id.slice(0, 8).toUpperCase()}. This cannot be undone.</p>
+      <p>This will cancel the entire order {orderReference(order.id)}. This cannot be undone.</p>
       {['paid', 'confirmed'].includes(order.status) && <p>We will request a payment void or full refund before confirming cancellation. A refund may take additional time to reach your account.</p>}
       {cancel.error && <p role="alert">{cancel.error.message}</p>}
       <div className="cancel-order-dialog-actions">

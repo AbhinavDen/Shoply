@@ -1,3 +1,4 @@
+import { orderReference } from '../../../utils/orderReference';
 import { Link } from 'react-router-dom';
 import { Button } from '../../../components/ui/Button';
 import { ProductImage } from '../../../components/ui/ProductImage';
@@ -18,7 +19,7 @@ export function OrderCard({ order }) {
       <div><span>Order placed</span><time dateTime={order.createdAt}>{new Intl.DateTimeFormat('en-GB', { dateStyle: 'long' }).format(new Date(order.createdAt))}</time></div>
       <div><span>Total</span><strong>{formatCurrency(order.totalMinor)}</strong></div>
       <div><span>Ship to</span><strong>{order.deliveryAddress.recipientName}</strong></div>
-      <div className="order-history-reference"><div className="order-history-number"><span>Order #{order.id.slice(0, 8).toUpperCase()}</span>
+      <div className="order-history-reference"><div className="order-history-number"><span>Order {orderReference(order.id)}</span>
         {order.status === 'cancelled' && <OrderStatus id={`order-${order.id}`} status={order.status} label={statusLabels.cancelled} />}
       </div><div>
         {receiptAvailable ? <Link to={`/checkout/success/${order.id}`}>View order information</Link>

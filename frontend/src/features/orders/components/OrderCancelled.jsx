@@ -1,3 +1,4 @@
+import { orderReference } from '../../../utils/orderReference';
 import { Link, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { useAuth } from '../../auth';
@@ -34,7 +35,7 @@ export function OrderCancelled() {
     <header className="order-cancelled-heading">
     <span className="order-cancelled-icon"><Icon name={order.status === 'cancelled' ? 'check' : 'info'} /></span>
     <h1>{order.status === 'cancelled' ? 'Your order has been cancelled' : active ? 'Cancellation awaiting confirmation' : 'This order has not been cancelled'}</h1>
-    <p className="order-cancelled-reference">Order #{order.id.slice(0, 8).toUpperCase()}</p>
+    <p className="order-cancelled-reference">Order {orderReference(order.id)}</p>
     <p>{order.status === 'cancelled'
       ? 'The cancellation is confirmed. You can view your orders or continue shopping.'
       : 'Check your orders for its current status and available actions.'}</p>

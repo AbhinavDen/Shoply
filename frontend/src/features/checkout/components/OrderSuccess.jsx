@@ -1,3 +1,4 @@
+import { orderReference } from '../../../utils/orderReference';
 import { useEffect } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
@@ -43,7 +44,7 @@ export function OrderSuccess() {
                 <span className="order-eyebrow">ALL SET, {user.firstName || 'SHOPPER'}</span>
                 <h2 id="order-success-title">Thank you for your order!</h2>
                 <p>Your payment is confirmed. Here’s everything you ordered, all in one place.</p>
-                <div className="order-success-meta"><span>Order <strong>#{order.id.slice(0, 8).toUpperCase()}</strong></span>
+                <div className="order-success-meta"><span>Order <strong>{orderReference(order.id)}</strong></span>
                   {order.createdAt && <span>{new Intl.DateTimeFormat('en-GB', { dateStyle: 'long' }).format(new Date(order.createdAt))}</span>}
                   <span className="order-paid-badge"><Icon name="check" />Paid</span>
                 </div>

@@ -91,7 +91,7 @@ test("generic selectors preserve other selections, reject missing combinations, 
   const p = product();
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (url) => url === '/api/auth/me' ? response({ message: 'Sign in' }, 401) : url.startsWith('/api/products?') ? response({ items: [] }) : response({ product: p })),
+    vi.fn(async (url) => url.startsWith('/api/products/product/reviews?') ? response({ items: [], summary: { count: 0, average: null }, pagination: { page: 1, totalPages: 0 } }) : url === '/api/auth/me' ? response({ message: 'Sign in' }, 401) : url.startsWith('/api/products?') ? response({ items: [] }) : response({ product: p })),
   );
   const user = userEvent.setup();
   mount(<ProductDetails id="product" />);
@@ -105,6 +105,8 @@ test("generic selectors preserve other selections, reject missing combinations, 
   expect(screen.getByRole('button', { name: /Zoom photo/ })).toHaveFocus();
   await user.tab();
   await user.tab();
+  await user.tab();
+  expect(screen.getByRole("link", { name: "No reviews yet" })).toHaveFocus();
   await user.tab();
   expect(screen.getByLabelText("RAM")).toHaveFocus();
   await user.tab();

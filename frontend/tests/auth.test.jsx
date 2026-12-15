@@ -255,7 +255,7 @@ test("visitors return to the admin dashboard after signing in as an admin", asyn
   await screen.findByRole("heading", { name: "Sign in" });
   expect(window.location.search).toBe("?next=%2Fadmin");
   expect(
-    screen.queryByRole("heading", { name: "Admin dashboard" }),
+    screen.queryByRole("heading", { name: "Dashboard" }),
   ).not.toBeInTheDocument();
 
   await userEvent.type(screen.getByLabelText("Email address"), customer.email);
@@ -266,7 +266,7 @@ test("visitors return to the admin dashboard after signing in as an admin", asyn
   await userEvent.click(screen.getByRole("button", { name: /Sign in/ }));
 
   expect(
-    await screen.findByRole("heading", { name: "Admin dashboard" }),
+    await screen.findByRole("heading", { name: "Dashboard" }),
   ).toBeVisible();
   expect(window.location.pathname).toBe("/admin");
   expect(screen.queryByRole("search")).not.toBeInTheDocument();
@@ -305,9 +305,9 @@ test("admins get a separate layout and can navigate back to the storefront", asy
   render(<App />);
 
   expect(
-    await screen.findByRole("heading", { name: "Admin dashboard" }),
+    await screen.findByRole("heading", { name: "Dashboard" }),
   ).toBeVisible();
-  expect(screen.getByText(`Welcome, ${customer.firstName}.`)).toBeVisible();
+  expect(await screen.findByText("Active products")).toBeVisible();
   expect(
     screen.getByRole("navigation", { name: "Admin navigation" }),
   ).toBeVisible();
@@ -328,7 +328,7 @@ test("admins get a separate layout and can navigate back to the storefront", asy
   expect(adminLink).toHaveAttribute("href", "/admin");
   await userEvent.click(adminLink);
   expect(
-    await screen.findByRole("heading", { name: "Admin dashboard" }),
+    await screen.findByRole("heading", { name: "Dashboard" }),
   ).toBeVisible();
 });
 
@@ -349,7 +349,7 @@ test("session errors keep the admin area closed until a successful retry", async
   failSession = false;
   await userEvent.click(screen.getByRole("button", { name: "Try again" }));
   expect(
-    await screen.findByRole("heading", { name: "Admin dashboard" }),
+    await screen.findByRole("heading", { name: "Dashboard" }),
   ).toBeVisible();
 });
 
@@ -373,7 +373,7 @@ test("sidebar links switch between dashboard and real API product data", async (
   role = "admin";
   window.history.replaceState({}, "", "/admin");
   render(<App />);
-  await screen.findByRole("heading", { name: "Admin dashboard" });
+  await screen.findByRole("heading", { name: "Dashboard" });
 
   // The collapsed rail keeps meaningful link names and keyboard navigation.
   const keyboard = userEvent.setup();
@@ -398,11 +398,11 @@ test("sidebar links switch between dashboard and real API product data", async (
   expect(calls.some(({ url }) => url.startsWith("/api/admin/products?"))).toBe(
     true,
   );
-  expect(screen.queryByRole("banner")).not.toBeInTheDocument();
+  expect(screen.queryByRole("search")).not.toBeInTheDocument();
 
   await userEvent.click(screen.getByRole("link", { name: "Dashboard" }));
   expect(
-    await screen.findByRole("heading", { name: "Admin dashboard" }),
+    await screen.findByRole("heading", { name: "Dashboard" }),
   ).toBeVisible();
 });
 
@@ -508,7 +508,7 @@ test("drawer navigation closes the menu and Escape dismisses it", async () => {
   let view;
   try {
     view = render(<App />);
-    await screen.findByRole("heading", { name: "Admin dashboard" });
+    await screen.findByRole("heading", { name: "Dashboard" });
     await userEvent.click(screen.getByRole("button", { name: /Menu/ }));
     const drawer = screen.getByRole("dialog", { name: "Administration menu" });
     await userEvent.click(
