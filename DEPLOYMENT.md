@@ -1,6 +1,6 @@
 # Shoply production Docker deployment
 
-This stack adds only frontend, backend and BullMQ email worker containers. Existing Nginx, PostgreSQL 18/pgvector and Redis remain managed independently. Run every command below in Bash on the Ubuntu VPS unless specified otherwise. Local development commands and `docs/compose.yaml` are unchanged. Always specify `-f compose.prod.yaml`; do not merge the development Compose file into production.
+This stack adds only frontend, backend and BullMQ email worker containers. Existing Nginx, PostgreSQL 18/pgvector and Redis remain managed independently. Run every command below in Bash on the Ubuntu VPS unless specified otherwise. Local development commands and `docker-compose.yml` are unchanged. Always specify `-f compose.prod.yaml`; do not merge the development Compose file into production.
 
 ## 1. Prerequisites and configuration
 
@@ -140,3 +140,24 @@ docker compose --env-file .env.production -f compose.prod.yaml up -d --no-build 
 ```
 
 SQL migrations have no automatic down operation. An incompatible schema rollback requires stopping Shoply and restoring the matching database backup before starting the old images. Do not prune retained rollback images or infrastructure volumes as part of deployment.
+
+## Current seeded VPS database and release routing
+
+The existing VPS checkout is `/var/www/Shoply`. GitHub Actions deploys the GHCR
+images tagged with the merged commit, and saves `GHCR_OWNER` and
+`SHOPLY_IMAGE_TAG` in its `.env`. Runtime settings remain in `.env.production`.
+The seeded portfolio database is `shoply_bi` in `shoply-bi-postgres`, reached by
+the API through `POSTGRES_HOST=shoply-seeded-postgres`, port 5432, with the
+restricted `shoply_demo_app` role. Preserve its existing credentials and data;
+do not run the local demo seeder against this database.
+
+The central Shoply Nginx virtual host should route `/api` to
+`shoply-backend:3000` and the storefront to `shoply-frontend:8080`. The separate
+`shoply-demo-frontend` uses a bind-mounted build outside Git and must not be the
+normal release upstream. After deployment, verify the public index and hashed
+JavaScript against the running release frontend, and query `current_database()`
+from the running API connection to confirm it still uses `shoply_bi`.
+
+Before database upgrades, save a restricted `pg_dump -Fc` archive outside the
+checkout and verify its archive index with `pg_restore --list`. The recovery
+backup is kept in `~/.local/state/shoply/backups/`. Never commit database dumps.

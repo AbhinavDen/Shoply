@@ -617,7 +617,6 @@ returns **422**. Only a successfully resolved city is kept in session storage.
 Signed-in customers see a link to Account → Addresses and an explanation that saved
 addresses are coming next. No address tables have been added. Backend configuration
 reads the optional `GEOAPIFY_API_KEY` from the root `.env`; keep this key server-side.
-See [the frontend walkthrough and planned API contract](docs/delivery-location.md).
 
 ## Saved addresses
 
@@ -654,8 +653,6 @@ customer lock. Location-based form autofill calls the authenticated
 `POST /api/locations/reverse-address` endpoint and suggests available Swedish street,
 city and postcode fields. It asks before replacing existing values and never saves
 automatically. The service shares Geoapify request logic with the header's city lookup.
-See [the autofill contract and local certificate-trust note](docs/address-autofill.md).
-See [the API contract and walkthrough](docs/saved-addresses.md).
 
 ## Shopping cart
 
@@ -781,7 +778,7 @@ Invalid, repeated or unsupported API query parameters return 400 with `{ message
 
 ### Dynamic options and admin writes
 
-See [the complete dynamic option contract and migration guide](docs/catalog-options.md) for request examples, constraints, recovery and limits. `003_dynamic_options.sql` migrates existing selections without changing variant IDs, SKU, price, stock or image associations; inconsistent legacy data stops the entire migration before old columns are removed. Take a database backup and stop catalog writes before upgrading schema and code together.
+`003_dynamic_options.sql` migrates existing selections without changing variant IDs, SKU, price, stock or image associations; inconsistent legacy data stops the entire migration before old columns are removed. Take a database backup and stop catalog writes before upgrading schema and code together.
 
 | Method | Endpoint | Purpose |
 |---|---|---|
@@ -820,11 +817,6 @@ Serve the frontend and API under the same HTTPS origin, applying security header
 Backend integration tests use a separate randomly named PostgreSQL schema and cover seeds, catalog visibility, filtering/pagination, per-variant pricing and stock, invalid input and request throttling. Frontend tests cover browsing, option selection, URL filters, pagination and loading/empty/error states. Run `npm test`, `npm run lint` and `npm run build` from the root. Check narrow screens and keyboard focus in a browser before release.
 
 Setup references: [Vite](https://vite.dev/guide/), [PostgreSQL Docker image](https://hub.docker.com/_/postgres), [pgAdmin container documentation](https://www.pgadmin.org/docs/pgadmin4/9.19/container_deployment.html).
-
-## Storefront design notes
-
-See [the storefront redesign notes](docs/storefront-redesign.md) for the responsive layout, filter scope, data limitations, and changed-file inventory.
-
 
 ## Storefront UI
 
@@ -884,10 +876,6 @@ cover saving and masked display, CSRF, verification errors, duplicate submission
 account switching, cancellation, late cleanup and Strict Mode.
 Listing tests also cover ownership, empty/no-link reads, sanitized failures,
 rate limits, fresh-mount persistence and retry after a list failure.
-
-See [the payment refinement report](docs/payment-refinement.md) for the compact
-page/modal design, SDK-driven inline feedback, copy inventory, and the pending
-browser measurements for account-tab layout shifts.
 
 Saved cards and the detected brand in Hosted Fields display matching local card
 artwork (Visa, Mastercard, American Express, Discover, Diners Club, JCB, UnionPay
@@ -1073,8 +1061,7 @@ Run `npm --prefix backend run migrate` to apply the migration.
 Checkout supports a saved card or a new card without saving it. Hosted Fields
 tokenizes new cards directly with Braintree; card numbers and CVVs never enter
 React state or Shoply's API. The client first creates an order, then sends a
-separate payment request using the returned ID. See
-[the checkout payment guide](docs/checkout-payments.md) for the flow and API contract.
+separate payment request using the returned ID.
 
 Successful payments redirect to `/checkout/success/:orderId`, an authenticated
 confirmation page that reloads the owned order from the backend. It shows item
