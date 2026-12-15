@@ -26,6 +26,9 @@ test('email verification, resends and pending email changes use single-use datab
   const enqueue = t.mock.method(emailQueue, 'add', async () => ({ id: 'verification-test-job' }));
   const logs = t.mock.method(console, 'error', () => {});
   const { default: app } = await import('../app.js');
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise((resolve) => server.once('listening', resolve));
+  t.after(() => new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve())));
   const service = await import('../modules/auth/auth.service.js');
   const repository = await import('../modules/auth/auth.repository.js');
   const { verificationSendLimiter, verificationConfirmLimiter } = await import('../shared/rateLimits.js');
@@ -45,7 +48,7 @@ test('email verification, resends and pending email changes use single-use datab
   t.beforeEach(async () => {
     verificationSendLimiter.resetKey('127.0.0.1');
     verificationConfirmLimiter.resetKey('127.0.0.1');
-    agent = request.agent(app);
+    agent = request.agent(server);
     csrf = (await agent.get('/api/auth/csrf')).body.csrfToken;
     const result = await post('register', { firstName: 'Verify', lastName: 'Tester', phoneNumber: '0701234567', email: `user${++serial}@example.com`, password }).expect(201);
     user = result.body.user;
@@ -66,7 +69,7 @@ test('email verification, resends and pending email changes use single-use datab
     const stored = (await pool.query('SELECT * FROM email_verification_tokens WHERE user_id = $1', [user.id])).rows[0];
     assert.equal(stored.token_hash, createHash('sha256').update(token).digest('hex'));
     assert.equal(stored.expires_at - stored.created_at, 24 * 60 * 60_000);
-    const visitor = request.agent(app);
+    const visitor = request.agent(server);
     const visitorCsrf = (await visitor.get('/api/auth/csrf')).body.csrfToken;
     const result = await visitor.post('/api/auth/verify-email').set('Origin', env.appOrigin).set('X-CSRF-Token', visitorCsrf).send({ token }).expect(200);
     assert.equal(result.headers['set-cookie'], undefined);
@@ -129,7 +132,7 @@ test('email verification, resends and pending email changes use single-use datab
       expiresAt: new Date(Date.now() + 60_000) }, changed.password_hash, user.email);
     assert.equal(staleLogin, false);
     assert.equal((await pool.query('SELECT 1 FROM password_reset_tokens WHERE user_id = $1', [user.id])).rowCount, 0);
-    await request(app).get('/api/auth/me').set('Cookie', `shoply_session=${previousCookie}`).expect(401);
+    await request(server).get('/api/auth/me').set('Cookie', `shoply_session=${previousCookie}`).expect(401);
     await assert.rejects(service.login({ email: user.email, password }), { status: 401 });
     assert.equal((await service.login({ email: changed.email, password })).user.id, user.id);
   });
@@ -237,9 +240,9 @@ test('email verification, resends and pending email changes use single-use datab
 
   await t.test('CSRF, auth and IP limits protect sends and confirmation', async () => {
     const token = tokenFromMail();
-    await request(app).post('/api/auth/verify-email').send({ token }).expect(403);
+    await request(server).post('/api/auth/verify-email').send({ token }).expect(403);
     await agent.post('/api/auth/verify-email').set('Origin', 'https://attacker.example').set('X-CSRF-Token', csrf).send({ token }).expect(403);
-    const guest = request.agent(app);
+    const guest = request.agent(server);
     const guestCsrf = (await guest.get('/api/auth/csrf')).body.csrfToken;
     await guest.post('/api/auth/resend-verification').set('Origin', env.appOrigin).set('X-CSRF-Token', guestCsrf).send({}).expect(401);
     for (let index = 0; index < 5; index += 1) await post('resend-verification').expect(429);
