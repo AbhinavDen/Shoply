@@ -1,3 +1,4 @@
+import { orderReference } from '../../../utils/orderReference';
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useAuth } from '../../auth';
@@ -159,7 +160,7 @@ export function TrackOrder() {
     <header className="track-order-heading">
       <Link className="back-link track-order-back" to="/account/orders"><Icon name="back" />Back to orders</Link>
       <h1>Track order</h1>
-      <div className="track-order-meta"><span className="track-order-reference">#{order.id.slice(0, 8).toUpperCase()}</span>
+      <div className="track-order-meta"><span className="track-order-reference">{orderReference(order.id)}</span>
         <span>Order placed <time dateTime={order.createdAt}>{dateFormatter.format(new Date(order.createdAt))}</time></span>
         <span className="order-status-badge track-order-status">{statusLabels[order.status] || 'Order recorded'}</span>
       </div>

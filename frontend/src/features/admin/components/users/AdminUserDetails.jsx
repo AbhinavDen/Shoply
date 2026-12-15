@@ -1,4 +1,5 @@
-﻿import { useState } from 'react';
+﻿import { orderReference } from '../../../../utils/orderReference';
+import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Button } from '../../../../components/ui/Button';
 import { Icon } from '../../../../components/ui/Icon';
@@ -41,7 +42,7 @@ function UserAddresses({ addresses }) {
 
 function UserOrders({ user }) {
   return <section className="admin-user-section"><div className="user-section-heading"><h2>Recent orders</h2>{user.orderCount > 0 && <Link to={`/admin/orders?q=${encodeURIComponent(user.email)}`}>View all<Icon name="chevron" /></Link>}</div>
-    {user.orders.length ? <div className="user-orders-wrap"><table className="user-orders-table"><caption className="sr-only">The ten most recent orders</caption><thead><tr><th scope="col">Order</th><th scope="col">Date</th><th scope="col">Status</th><th scope="col">Total</th></tr></thead><tbody>{user.orders.map((order) => <tr key={order.id}><th scope="row"><Link to={`/admin/orders/${order.id}`}>#{order.id.slice(0, 8).toUpperCase()}</Link></th><td><UserDate value={order.createdAt} relative /></td><td><OrderStatusBadge status={order.status} /></td><td>{formatCurrency(order.totalMinor)}</td></tr>)}</tbody></table></div>
+    {user.orders.length ? <div className="user-orders-wrap"><table className="user-orders-table"><caption className="sr-only">The ten most recent orders</caption><thead><tr><th scope="col">Order</th><th scope="col">Date</th><th scope="col">Status</th><th scope="col">Total</th></tr></thead><tbody>{user.orders.map((order) => <tr key={order.id}><th scope="row"><Link to={`/admin/orders/${order.id}`}>{orderReference(order.id)}</Link></th><td><UserDate value={order.createdAt} relative /></td><td><OrderStatusBadge status={order.status} /></td><td>{formatCurrency(order.totalMinor)}</td></tr>)}</tbody></table></div>
       : <UserEmptyState compact icon="bag">No orders yet</UserEmptyState>}
   </section>;
 }

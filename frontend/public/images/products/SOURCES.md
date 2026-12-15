@@ -2,7 +2,7 @@
 
 Development/demo imagery, retrieved 6 November 2026. Fictional product names, prices and specifications do not describe supplier offers. No brand endorsement is implied.
 
-All photographs use the [Pexels license](https://www.pexels.com/license/). Resized, converted to WebP and stripped of metadata. Review imagery and supplier rights before using these listings as real offers.
+The Pexels photographs below use the [Pexels license](https://www.pexels.com/license/). They were resized, converted to WebP and stripped of metadata. Review imagery and supplier rights before using these listings as real offers.
 
 - `everyday-white-sneaker.webp` — [Cristiano De Luca](https://www.pexels.com/photo/white-shoes-in-close-up-photography-10497369/)
 - `classic-canvas-sneaker.webp` — [alleksana](https://www.pexels.com/photo/black-and-white-canvas-shoes-on-the-white-surface-4271576/)
@@ -84,3 +84,10 @@ All photographs use the [Pexels license](https://www.pexels.com/license/). Resiz
 - `puma-speedcat-wedge-women-s-sneakers-407878-01.webp` — [PUMA Speedcat Wedge Women's Sneakers (407878-01)](https://us.puma.com/us/en/pd/speedcat-wedge-womens-sneakers/407878?swatch=01)
 - `puma-h-street-og-women-s-sneakers-405423-05.webp` — [PUMA H-Street OG Women's Sneakers (405423-05)](https://us.puma.com/us/en/pd/h-street-og-womens-sneakers/405423?swatch=05)
 - `puma-palermo-women-s-sneakers-397643-97.webp` — [PUMA Palermo Women's Sneakers (397643-97)](https://us.puma.com/us/en/pd/palermo-womens-sneakers/397643?swatch=97)
+
+## Generated demo product photos — 10 December 2026
+
+The 32 WebP files prefixed `demo-` were made with the built-in ImageGen tool for Shoply's fictional portfolio catalog. The two prompts requested 4-by-4 contact sheets of realistic studio product photos with neutral backgrounds, soft shadows and no text or logos.
+
+- The first sheet covered eight drinkware items, four audio accessories, a pendant lamp, a floor lamp, a wall-mounted reading light and a weekend bag.
+- The second sheet covered seven eyewear products, a headphone stand, four bags and small accessories, and four stationery products.

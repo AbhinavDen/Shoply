@@ -1,3 +1,4 @@
+import { orderReference } from '../../../utils/orderReference';
 import { Link, Navigate } from 'react-router-dom';
 import { useEffect, useState } from 'react';
 import { Button } from '../../../components/ui/Button';
@@ -43,7 +44,7 @@ export function CheckoutOrder({ flow, userId, selection, onChange, onSubmit }) {
     </section>
     {order && <aside className="checkout-panel order-total-card" aria-labelledby="pending-order-title">
       <div className="order-card-heading"><span><Icon name="bag" /><h2 id="pending-order-title">Order overview</h2></span></div>
-      <span className="order-reference-short">#{order.id.slice(0, 8).toUpperCase()}</span>
+      <span className="order-reference-short">{orderReference(order.id)}</span>
       <OrderItems items={order.items} />
       <dl><div className="order-grand-total"><dt>Order total</dt><dd>{formatCurrency(order.totalMinor)}</dd></div></dl>
       <p className="checkout-muted">Your items are reserved while this order is pending and unexpired.</p>
