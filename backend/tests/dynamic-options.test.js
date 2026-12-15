@@ -267,7 +267,10 @@ test("legacy migration and dynamic admin/public APIs in an isolated schema", asy
   await migrate();
   await migrate();
   const { default: app } = await import("../app.js");
-  const agent = request.agent(app);
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise((resolve) => server.once('listening', resolve));
+  t.after(() => new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve())));
+  const agent = request.agent(server);
   const csrf = (await agent.get("/api/auth/csrf").expect(200)).body.csrfToken;
   const mutate = (method, path, body) =>
     agent[method](path)
@@ -323,14 +326,14 @@ test("legacy migration and dynamic admin/public APIs in an isolated schema", asy
         ).rowCount,
         0,
       );
-      await request(app).get(`/api/products/${legacyId}`).expect(404);
+      await request(server).get(`/api/products/${legacyId}`).expect(404);
     },
   );
 
   await t.test(
     "admins create reusable categories with normalized uniqueness and mutation protection",
     async () => {
-      await request(app)
+      await request(server)
         .post("/api/admin/products/categories")
         .send({ name: "Laptops", slug: "laptops" })
         .expect(401);
@@ -350,7 +353,7 @@ test("legacy migration and dynamic admin/public APIs in an isolated schema", asy
         ),
       );
       assert.ok(
-        !(await request(app).get("/api/categories")).body.items.some(
+        !(await request(server).get("/api/categories")).body.items.some(
           (row) => row.id === c.id,
         ),
       );
@@ -373,7 +376,7 @@ test("legacy migration and dynamic admin/public APIs in an isolated schema", asy
       const body = fixture(c.id, []);
       await mutate("post", "/api/admin/products", body).expect(201);
       assert.ok(
-        (await request(app).get("/api/categories")).body.items.some(
+        (await request(server).get("/api/categories")).body.items.some(
           (row) => row.id === c.id,
         ),
       );
@@ -433,8 +436,8 @@ test("legacy migration and dynamic admin/public APIs in an isolated schema", asy
       );
       for (const query of [{ status: "hidden" }, { availability: "yes" }])
         await agent.get("/api/admin/products").query(query).expect(400);
-      await request(app).get("/api/products?status=draft").expect(400);
-      await request(app).get("/api/products?availability=in-stock").expect(400);
+      await request(server).get("/api/products?status=draft").expect(400);
+      await request(server).get("/api/products?availability=in-stock").expect(400);
       await pool.query(
         "UPDATE users SET role='customer' WHERE email='dynamic@example.com'",
       );
@@ -527,14 +530,14 @@ test("legacy migration and dynamic admin/public APIs in an isolated schema", asy
     "public list prices include out-of-stock active variants and quantities stay private",
     async () => {
       const listing = (
-        await request(app).get(`/api/products?q=${laptop.name}`).expect(200)
+        await request(server).get(`/api/products?q=${laptop.name}`).expect(200)
       ).body;
       const item = listing.items.find((p) => p.id === laptop.id);
       assert.equal(item.priceMinor, 49900);
       assert.equal(item.hasPriceRange, true);
       assert.equal(item.inStock, true);
       const p = (
-        await request(app).get(`/api/products/${laptop.id}`).expect(200)
+        await request(server).get(`/api/products/${laptop.id}`).expect(200)
       ).body.product;
       assert.equal(p.variants[0].quantity, undefined);
       assert.equal(p.status, undefined);
@@ -704,7 +707,7 @@ test("legacy migration and dynamic admin/public APIs in an isolated schema", asy
       assert.equal(laptop.variants[0].quantity, 10);
       assert.equal(laptop.images[0].id, body.images[0].id);
       await mutate("put", `/api/admin/products/${laptop.id}`, body).expect(409);
-      let p = (await request(app).get(`/api/products/${laptop.id}`).expect(200))
+      let p = (await request(server).get(`/api/products/${laptop.id}`).expect(200))
         .body.product;
       assert.equal(p.variants.length, 1);
       assert.equal(p.variants[0].inStock, true);
@@ -715,7 +718,7 @@ test("legacy migration and dynamic admin/public APIs in an isolated schema", asy
           200,
         )
       ).body.product;
-      await request(app).get(`/api/products/${laptop.id}`).expect(404);
+      await request(server).get(`/api/products/${laptop.id}`).expect(404);
       assert.equal(
         (await agent.get(`/api/admin/products/${laptop.id}`).expect(200)).body
           .product.variants.length,
@@ -807,7 +810,7 @@ test("legacy migration and dynamic admin/public APIs in an isolated schema", asy
         await mutate("post", "/api/admin/products", body).expect(201)
       ).body.product;
       assert.equal(
-        (await request(app).get(`/api/products/${created.id}`).expect(200)).body
+        (await request(server).get(`/api/products/${created.id}`).expect(200)).body
           .product.variants.length,
         250,
       );
@@ -823,7 +826,7 @@ test("legacy migration and dynamic admin/public APIs in an isolated schema", asy
   await t.test(
     "admin mutation authorization, CSRF and body limits are enforced",
     async () => {
-      await request(app)
+      await request(server)
         .post("/api/admin/products")
         .send(fixture(categoryId))
         .expect(401);

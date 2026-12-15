@@ -7,9 +7,16 @@ export async function migrate(database = pool) {
   try {
     await client.query('BEGIN');
     await client.query('SELECT pg_advisory_xact_lock(8103401)');
-    await client.query(`CREATE TABLE IF NOT EXISTS schema_migrations (
-      name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now()
-    )`);
+    const { rows: [{ migrationTable }] } = await client.query(
+      `SELECT to_regclass('schema_migrations') AS "migrationTable"`,
+    );
+    // PostgreSQL requires schema CREATE permission even for IF NOT EXISTS.
+    // Already migrated databases need only read access for this check.
+    if (!migrationTable) {
+      await client.query(`CREATE TABLE schema_migrations (
+        name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now()
+      )`);
+    }
     const directory = new URL('../migrations/', import.meta.url);
     const files = (await readdir(directory)).filter((file) => file.endsWith('.sql')).sort();
     for (const file of files) {
