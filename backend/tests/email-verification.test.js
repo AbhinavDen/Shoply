@@ -42,8 +42,9 @@ test('email verification, resends and pending email changes use single-use datab
   const patch = (body) => agent.patch('/api/auth/me').set('Origin', env.appOrigin).set('X-CSRF-Token', csrf).send(body);
   const read = () => repository.findById(user.id);
   async function advanceCooldown() {
-    await pool.query("UPDATE users SET email_verification_sent_at = now() - interval '61 seconds' WHERE id = $1", [user.id]);
-    await pool.query("UPDATE email_verification_tokens SET created_at = LEAST(created_at, now() - interval '61 seconds') WHERE user_id = $1", [user.id]);
+    // Leave room for host/VM clock skew when the service compares against Date.now().
+    await pool.query("UPDATE users SET email_verification_sent_at = now() - interval '2 minutes' WHERE id = $1", [user.id]);
+    await pool.query("UPDATE email_verification_tokens SET created_at = LEAST(created_at, now() - interval '2 minutes') WHERE user_id = $1", [user.id]);
   }
   t.beforeEach(async () => {
     verificationSendLimiter.resetKey('127.0.0.1');

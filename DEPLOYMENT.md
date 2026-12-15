@@ -161,3 +161,25 @@ from the running API connection to confirm it still uses `shoply_bi`.
 Before database upgrades, save a restricted `pg_dump -Fc` archive outside the
 checkout and verify its archive index with `pg_restore --list`. The recovery
 backup is kept in `~/.local/state/shoply/backups/`. Never commit database dumps.
+
+## Admin query indexes
+
+Migration `019_admin_query_indexes.sql` supports recent-order pagination, dashboard
+period/status counts, latest payment attempts, revenue and shipping eligibility.
+Product tables already have category/status, variant and image indexes; no extra
+product indexes are needed for the current 64-product catalog.
+
+For the large seeded VPS database, these six indexes were built individually with
+`CREATE INDEX CONCURRENTLY IF NOT EXISTS` using the PostgreSQL owner, outside a
+transaction. Each index was checked for `indisvalid` before migration 019 was
+recorded under the migration advisory lock. The regular transactional migration
+remains the setup path for new/local databases. An up-to-date restricted runtime
+role must not be granted DDL permissions just to deploy application images.
+
+Preserve that procedure for future large-table index upgrades: back up the schema,
+review existing definitions, build concurrently with the database owner, verify all
+indexes, then record the matching migration. Concurrent index creation cannot run
+inside the normal transaction-based runner. See the
+[PostgreSQL index documentation](https://www.postgresql.org/docs/18/sql-createindex.html#SQL-CREATEINDEX-CONCURRENTLY).
+Check query plans and timings again after deployment; do not prune data volumes
+or database backups during image/cache cleanup.

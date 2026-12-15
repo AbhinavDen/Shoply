@@ -8,9 +8,10 @@ export async function findPaymentById(id) {
 
 export async function readPaymentOverview({ startAt, endAt }) {
   const { rows: [data] } = await pool.query(`SELECT
-    COALESCE(sum(amount_minor) FILTER (WHERE status = 'succeeded' AND created_at >= $1 AND created_at <= $2), 0)::bigint AS gross,
-    count(DISTINCT order_id) FILTER (WHERE status IN ('unknown', 'refund_required'))::integer AS needs_review
-    FROM payments`, [startAt, endAt]);
+    (SELECT COALESCE(sum(amount_minor), 0)::bigint FROM payments
+      WHERE status = 'succeeded' AND created_at >= $1 AND created_at <= $2) AS gross,
+    (SELECT count(DISTINCT order_id)::integer FROM payments
+      WHERE status IN ('unknown', 'refund_required')) AS needs_review`, [startAt, endAt]);
   return data;
 }
 
