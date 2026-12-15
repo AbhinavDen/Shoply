@@ -93,6 +93,42 @@ test('admin corrections and dashboard use real records with safe access and conc
       assert.equal(new Intl.DateTimeFormat('sv-SE', { timeZone: body.period.timezone, hour: '2-digit', minute: '2-digit' }).format(new Date(body.period.startAt)), '00:00');
     }
   });
+  await t.test('recent orders are capped and deterministic without affecting period counts', async () => {
+    const added = [];
+    try {
+      for (let i = 0; i < 7; i += 1) added.push(await orderFixture('pending_payment', -1, 'declined'));
+      const ids = added.map((item) => item.id);
+      await pool.query("UPDATE orders SET created_at = now() + interval '1 day' WHERE id = ANY($1::uuid[])", [ids]);
+      const { body } = await staff.get('/api/admin/dashboard?days=7').expect(200);
+      assert.deepEqual(body.orders.recent.map((order) => order.id), [...ids].sort().reverse().slice(0, 5));
+      assert.ok(body.orders.recent.every((order) => order.paymentStatus === 'declined'));
+      assert.equal(body.orders.total, 3);
+      assert.equal(body.orders.awaitingPayment, 8);
+    } finally {
+      await pool.query('DELETE FROM payments WHERE id = ANY($1::uuid[])', [added.map((item) => item.paymentId)]);
+      await pool.query('DELETE FROM orders WHERE id = ANY($1::uuid[])', [added.map((item) => item.id)]);
+    }
+  });
+  await t.test('daily aggregation keeps Stockholm DST dates and inclusive period boundaries', async () => {
+    const { readAdminOrderOverview } = await import('../modules/orders/admin-order.repository.js');
+    const added = [];
+    const dates = ['2026-03-28T22:59:59.999Z', '2026-03-28T23:00:00Z',
+      '2026-03-29T00:59:59Z', '2026-03-29T01:00:00Z', '2026-03-30T21:59:59Z', '2026-03-30T22:00:00Z'];
+    try {
+      for (const date of dates) {
+        const order = await orderFixture('pending_payment', 0, 'declined'); added.push(order);
+        await pool.query('UPDATE orders SET created_at = $2 WHERE id = $1', [order.id, date]);
+      }
+      const result = await readAdminOrderOverview({ startAt: '2026-03-28T23:00:00Z', endAt: '2026-03-30T21:59:59Z' });
+      assert.equal(result.period_orders, 4);
+      assert.equal(result.customers, 1);
+      assert.deepEqual(result.daily, [{ date: '2026-03-29', count: 3 }, { date: '2026-03-30', count: 1 }]);
+      assert.deepEqual(result.statuses, [{ status: 'pending_payment', count: 4 }]);
+    } finally {
+      await pool.query('DELETE FROM payments WHERE id = ANY($1::uuid[])', [added.map((item) => item.paymentId)]);
+      await pool.query('DELETE FROM orders WHERE id = ANY($1::uuid[])', [added.map((item) => item.id)]);
+    }
+  });
   await t.test('stock watch caps each group independently so low stock is never hidden', async () => {
     const { rows: [product] } = await pool.query("SELECT category_id FROM products WHERE status = 'active' LIMIT 1");
     const variants = [], products = [];

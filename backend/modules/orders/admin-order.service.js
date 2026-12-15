@@ -31,13 +31,13 @@ export async function listAdminOrders(filters) {
 export async function getAdminOrderOverview(period) {
   const [data, recent] = await Promise.all([
     repository.readAdminOrderOverview(period),
-    listAdminOrders({ q: '', status: 'all', paymentStatus: 'all', page: 1 }),
+    repository.listRecentAdminOrders(),
   ]);
   return {
     total: data.period_orders, customers: data.customers, readyToShip: data.ready_to_ship,
     awaitingPayment: data.awaiting_payment, shipped: data.shipped, pendingCancellations: data.pending_cancellations,
     refundsSubmittedMinor: Number(data.refunds_submitted),
-    daily: data.daily, statuses: data.statuses, recent: recent.orders.slice(0, 5),
+    daily: data.daily, statuses: data.statuses, recent: recent.map(summary),
   };
 }
 

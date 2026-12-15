@@ -11,30 +11,45 @@ export async function readUserOrderOverview(userId, database) {
   return { ...summary, orders };
 }
 
-// Only safe display fields leave this query: no credentials or provider tokens.
-const summarySql = `SELECT o.id, o.status, o.currency, o.total_minor, o.created_at,
-  u.id AS customer_id, u.first_name, u.last_name, u.email,
-  COALESCE((SELECT sum(quantity)::integer FROM order_items WHERE order_id = o.id), 0) AS item_count,
-  CASE WHEN reversal.status = 'completed' THEN
-    CASE WHEN reversal.action = 'refund' THEN 'refunded' ELSE 'voided' END
-    ELSE COALESCE(payment.status, 'not_recorded') END AS payment_status
-  FROM orders o JOIN users u ON u.id = o.user_id
-  LEFT JOIN LATERAL (SELECT status FROM payments WHERE order_id = o.id
+// Keep payment semantics identical in filters, lists and recent dashboard orders.
+const paymentStatusSql = `CASE WHEN reversal.status = 'completed' THEN
+  CASE WHEN reversal.action = 'refund' THEN 'refunded' ELSE 'voided' END
+  ELSE COALESCE(payment.status, 'not_recorded') END`;
+const paymentJoins = `LEFT JOIN LATERAL (SELECT status FROM payments WHERE order_id = o.id
     ORDER BY created_at DESC, id DESC LIMIT 1) payment ON true
   LEFT JOIN LATERAL (SELECT status, action FROM order_cancellations WHERE order_id = o.id
     ORDER BY created_at DESC, id DESC LIMIT 1) reversal ON true`;
 
+// Only safe display fields leave this query: no credentials or provider tokens.
+const summarySql = `SELECT o.id, o.status, o.currency, o.total_minor, o.created_at,
+  u.id AS customer_id, u.first_name, u.last_name, u.email,
+  COALESCE((SELECT sum(quantity)::integer FROM order_items WHERE order_id = o.id), 0) AS item_count,
+  ${paymentStatusSql} AS payment_status
+  FROM orders o JOIN users u ON u.id = o.user_id ${paymentJoins}`;
+
+export async function listRecentAdminOrders() {
+  const { rows } = await query(`${summarySql} ORDER BY o.created_at DESC, o.id DESC LIMIT 5`);
+  return rows;
+}
+
 export async function listAdminOrders({ q, status, paymentStatus, page }) {
   const search = q.replace(/^#(?=[\da-f-]+$)/i, '');
   const term = `%${search.replace(/[\\%_]/g, '\\$&')}%`;
-  const { rows } = await query(`WITH summaries AS (${summarySql}), matching AS (
-    SELECT * FROM summaries WHERE ($1 = '%%' OR id::text ILIKE $1
-      OR concat_ws(' ', first_name, last_name) ILIKE $1 OR email ILIKE $1)
-      AND ($2 = 'all' OR status = $2) AND ($3 = 'all' OR payment_status = $3)
-  ), page_rows AS (
+  const filterPayment = paymentStatus !== 'all';
+  // Count/filter lightweight rows first; enrich only the requested page.
+  // NOT MATERIALIZED lets the count and page use their own index plans.
+  const { rows } = await query(`WITH matching AS NOT MATERIALIZED (
+    SELECT o.id, o.created_at FROM orders o
+    ${search ? 'JOIN users u ON u.id = o.user_id' : ''}
+    ${filterPayment ? paymentJoins : ''}
+    WHERE ${search ? "(o.id::text ILIKE $1 OR concat_ws(' ', u.first_name, u.last_name) ILIKE $1 OR u.email ILIKE $1)" : "$1 = '%%'"}
+      AND ($2 = 'all' OR o.status = $2)
+      AND ${filterPayment ? `${paymentStatusSql} = $3` : "$3 = 'all'"}
+  ), page_rows AS MATERIALIZED (
     SELECT * FROM matching ORDER BY created_at DESC, id DESC LIMIT 20 OFFSET $4
   ) SELECT (SELECT count(*)::integer FROM matching) AS total,
-    COALESCE((SELECT json_agg(page_rows ORDER BY created_at DESC, id DESC) FROM page_rows), '[]'::json) AS orders`,
+    COALESCE((SELECT json_agg(details ORDER BY created_at DESC, id DESC)
+      FROM (${summarySql} JOIN page_rows page ON page.id = o.id) details), '[]'::json) AS orders`,
   [term, status, paymentStatus, (page - 1) * 20]);
   return rows[0];
 }
@@ -110,25 +125,29 @@ export async function readShipmentCorrections(orderId) {
 }
 
 export async function readAdminOrderOverview({ startAt, endAt }) {
-  const { rows: [totals] } = await query(`SELECT
-    count(*) FILTER (WHERE created_at >= $1 AND created_at <= $2)::integer AS period_orders,
-    count(DISTINCT user_id) FILTER (WHERE created_at >= $1 AND created_at <= $2)::integer AS customers,
-    count(*) FILTER (WHERE status = 'pending_payment')::integer AS awaiting_payment,
-    count(*) FILTER (WHERE status = 'shipped')::integer AS shipped,
-    count(*) FILTER (WHERE status IN ('paid', 'confirmed') AND EXISTS (
+  const { rows: [totals] } = await query(`WITH period AS (
+    SELECT count(*)::integer AS period_orders, count(DISTINCT user_id)::integer AS customers
+    FROM orders WHERE created_at >= $1 AND created_at <= $2
+  ) SELECT period.*,
+    (SELECT count(*)::integer FROM orders WHERE status = 'pending_payment') AS awaiting_payment,
+    (SELECT count(*)::integer FROM orders WHERE status = 'shipped') AS shipped,
+    (SELECT count(*)::integer FROM orders o JOIN LATERAL (
       SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.status = 'succeeded'
       AND p.provider_transaction_id IS NOT NULL AND p.amount_minor = o.total_minor AND p.currency = o.currency
-    ) AND NOT EXISTS (SELECT 1 FROM order_cancellations c WHERE c.order_id = o.id AND c.status <> 'failed'))::integer AS ready_to_ship,
+      LIMIT 1
+    ) paid ON true WHERE o.status IN ('paid', 'confirmed')
+      AND NOT EXISTS (SELECT 1 FROM order_cancellations c WHERE c.order_id = o.id AND c.status <> 'failed')) AS ready_to_ship,
     (SELECT count(*)::integer FROM order_cancellations WHERE status IN ('requested', 'unknown', 'accepted')) AS pending_cancellations,
     (SELECT COALESCE(sum(amount_minor), 0)::bigint FROM order_cancellations WHERE status = 'completed'
       AND action = 'refund' AND updated_at >= $1 AND updated_at <= $2) AS refunds_submitted
-    FROM orders o`, [startAt, endAt]);
-  const { rows: daily } = await query(`SELECT to_char(day, 'YYYY-MM-DD') AS date, count(o.id)::integer AS count
+    FROM period`, [startAt, endAt]);
+  const { rows: daily } = await query(`WITH counts AS (
+    SELECT (created_at AT TIME ZONE 'Europe/Stockholm')::date AS date, count(*)::integer AS count
+    FROM orders WHERE created_at >= $1 AND created_at <= $2 GROUP BY 1
+  ) SELECT to_char(day, 'YYYY-MM-DD') AS date, COALESCE(counts.count, 0)::integer AS count
     FROM generate_series(($1::timestamptz AT TIME ZONE 'Europe/Stockholm')::date,
       ($2::timestamptz AT TIME ZONE 'Europe/Stockholm')::date, interval '1 day') day
-    LEFT JOIN orders o ON (o.created_at AT TIME ZONE 'Europe/Stockholm')::date = day::date
-      AND o.created_at >= $1 AND o.created_at <= $2
-    GROUP BY day ORDER BY day`, [startAt, endAt]);
+    LEFT JOIN counts ON counts.date = day::date ORDER BY day`, [startAt, endAt]);
   const { rows: statuses } = await query(`SELECT status, count(*)::integer AS count FROM orders
     WHERE created_at >= $1 AND created_at <= $2 GROUP BY status`, [startAt, endAt]);
   return { ...totals, daily, statuses };
