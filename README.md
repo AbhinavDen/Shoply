@@ -1482,3 +1482,12 @@ product summaries and order queries. Empty, loading and retry states are include
 ## Production deployment
 
 See [DEPLOYMENT.md](DEPLOYMENT.md) for the separate production Docker stack using existing Nginx, PostgreSQL and Redis infrastructure. Local development configuration is unchanged.
+
+## Scheduled practice data
+
+Standalone daily user/order generation and monthly cleanup for `shoply_bi` are
+documented in [the simulation guide](backend/scripts/simulation/README.md).
+Defaults are 10 new users and roughly 100 orders per day, with related addresses,
+items and synthetic payments. Cleanup retains at least 90 days of simulator-owned
+activity and preserves the existing baseline dataset. Configuration and systemd
+templates are included; timers must be installed and enabled separately on the VPS.

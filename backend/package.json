@@ -12,7 +12,10 @@
     "payments:check": "node --use-system-ca scripts/check-braintree.js",
     "redis:check": "node --use-system-ca scripts/check-redis.js",
     "worker:email": "node --use-system-ca workers/run-email-worker.js",
-    "seed": "node scripts/seed-products.js"
+    "seed": "node scripts/seed-products.js",
+    "simulation:generate": "node scripts/simulation/generate-daily.js",
+    "simulation:cleanup": "node scripts/simulation/cleanup.js",
+    "test:simulation": "node --test tests/simulation.test.js"
   },
   "dependencies": {
     "argon2": "^0.45.2",

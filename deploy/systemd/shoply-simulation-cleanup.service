@@ -1,0 +1,29 @@
+[Unit]
+Description=Remove expired simulator-owned Shoply practice data
+After=network-online.target docker.service shoply-simulation-generate.service
+Wants=network-online.target
+StartLimitIntervalSec=1h
+StartLimitBurst=3
+
+[Service]
+Type=oneshot
+User=shoply-simulation
+Group=shoply-simulation
+WorkingDirectory=/opt/shoply-simulation
+EnvironmentFile=/etc/shoply-simulation.env
+ExecStart=/opt/shoply-simulation/bin/node backend/scripts/simulation/cleanup.js
+TimeoutStartSec=20min
+Restart=on-failure
+RestartSec=5min
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+MemoryMax=256M
+CPUQuota=50%
+Nice=10
+StandardOutput=journal
+StandardError=journal

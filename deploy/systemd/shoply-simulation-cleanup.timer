@@ -1,0 +1,10 @@
+[Unit]
+Description=Clean old Shoply practice data monthly
+
+[Timer]
+OnCalendar=*-*-01 03:00:00 Europe/Stockholm
+Persistent=true
+Unit=shoply-simulation-cleanup.service
+
+[Install]
+WantedBy=timers.target
