@@ -8,6 +8,7 @@
 }
 .site-header.is-scrolled { box-shadow: var(--shadow-header); }
 .announcement-bar { padding: 8px 16px; text-align: center; background: var(--color-text); color: var(--color-surface); font-size: var(--text-xs); line-height: 1.5; }
+.announcement-bar a { text-decoration: underline; text-underline-offset: 3px; }
 .announcement-bar span { margin-left: 16px; }
 .header-inner.container { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; grid-template-areas: "brand delivery search navigation"; gap: 16px; align-items: center; padding-top: 20px; padding-bottom: 20px; }
 .wordmark { grid-area: brand; display: inline-flex; align-items: center; gap: 4px; font-size: 36px; font-weight: 850; letter-spacing: -2px; white-space: nowrap; }

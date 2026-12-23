@@ -104,3 +104,18 @@ test('customer accounts never fetch dashboard information', async () => {
   expect(await screen.findByRole('heading', { name: 'Admin access required' })).toBeVisible();
   expect(calls.some((url) => url.includes('/api/admin/'))).toBe(false);
 });
+
+test('visitors can change the demo period without a session or live API calls', async () => {
+  window.history.replaceState({}, '', '/admin-demo');
+  render(<App />);
+
+  expect(await screen.findByRole('heading', { name: 'Admin dashboard demo' })).toBeVisible();
+  const daily = within(screen.getByRole('table', { name: 'Daily order counts' }));
+  expect(daily.getAllByRole('rowheader')).toHaveLength(14);
+
+  await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Sample period' }), '7');
+
+  expect(daily.getAllByRole('rowheader')).toHaveLength(7);
+  expect(screen.getByRole('link', { name: 'Back to storefront' })).toHaveAttribute('href', '/');
+  expect(calls).toEqual([]);
+});

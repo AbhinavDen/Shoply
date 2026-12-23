@@ -81,7 +81,7 @@ export function Header({ headerRef }) {
   }, []);
   const accountKey = `${location.key}-${auth.data?.id || 'guest'}`;
   return <header ref={headerRef} className={`site-header${scrolled ? ' is-scrolled' : ''}${hidden ? ' is-hidden' : ''}`}>
-    <div className="announcement-bar">Demo store · Sandbox checkout · Test cards only</div>
+    <div className="announcement-bar">Sandbox checkout · Test cards only · <Link to="/admin-demo">Try the admin demo</Link></div>
     <Container className="header-inner">
       <Link className="wordmark" to="/" aria-label="Shoply home">shoply<span aria-hidden="true">✳</span></Link>
       <DeliveryLocation key={auth.data?.id || 'guest'} user={auth.data} authPending={auth.isPending} authError={auth.error} />

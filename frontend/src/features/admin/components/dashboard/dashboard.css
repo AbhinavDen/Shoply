@@ -7,7 +7,10 @@
 .dashboard-metrics, .dashboard-loading { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:16px; }
 .dashboard-card, .dashboard-metric { min-width:0; border:1px solid var(--color-border); border-radius:8px; background:var(--color-surface); box-shadow:none; }
 .dashboard-metric { display:grid; align-content:start; gap:12px; padding:16px; }
-.dashboard-metric:hover { border-color:var(--color-muted); background:var(--admin-surface-muted); }
+a.dashboard-metric:hover { border-color:var(--color-muted); background:var(--admin-surface-muted); }
+.admin-demo { padding:24px 4% 48px; }
+.admin-demo .dashboard-charts-grid { margin-top:16px; }
+.admin-demo .dashboard-heading-actions .ui-select { width:auto; }
 .dashboard-metric-label { display:flex; justify-content:space-between; align-items:center; gap:8px; color:var(--color-muted); font-size:12px; }
 .dashboard-metric-label svg { width:16px; height:16px; }
 .dashboard-metric > strong, .dashboard-payment-context > strong { font-size:clamp(24px,2vw,30px); font-weight:600; line-height:1.2; letter-spacing:-.6px; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }

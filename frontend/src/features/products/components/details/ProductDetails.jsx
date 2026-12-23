@@ -39,7 +39,7 @@ function ProductInformation({ product }) {
           </Select>
         </div>)}</div>
         <AddToCart key={selected?.id || 'unavailable'} variant={selected} />
-        <p className="product-demo-status">Demo store. Checkout is not available yet.</p>
+        <p className="product-demo-status">Sandbox checkout accepts test cards only.</p>
       </section>
     </div>
     <section className="product-story" aria-label="About this product">

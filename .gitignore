@@ -5,6 +5,7 @@ node_modules/
 dist/
 .vite/
 .cache/
+.archify/
 .eslintcache
 
 # Local environment and secrets; keep setup examples versioned

@@ -29,6 +29,7 @@ const ProductDetailsPage = lazy(() => import("../pages/ProductDetailsPage"));
 const AdminDashboardPage = lazy(
   () => import("../pages/admin/AdminDashboardPage"),
 );
+const AdminDemoPage = lazy(() => import("../pages/admin/AdminDemoPage"));
 const AdminProductsPage = lazy(
   () => import("../pages/admin/AdminProductsPage"),
 );
@@ -84,6 +85,7 @@ export function AppRoutes({ loadingFallback }) {
         <Route path="*" element={<NotFoundPage />} />
       </Route>
 
+      <Route path="/admin-demo" element={<Suspense fallback={loadingFallback}><AdminDemoPage /></Suspense>} />
       <Route
         path="/admin"
         element={
