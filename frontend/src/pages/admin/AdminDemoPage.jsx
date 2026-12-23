@@ -1,5 +1,5 @@
-import { AdminDemo } from '../../features/admin';
+import { DemoSignIn } from '../../features/auth';
 
 export default function AdminDemoPage() {
-  return <AdminDemo />;
+  return <DemoSignIn />;
 }

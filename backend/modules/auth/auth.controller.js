@@ -2,6 +2,8 @@ import * as service from './auth.service.js';
 import { setSessionCookie, clearSessionCookie, sessionCookie } from './auth.cookies.js';
 import { validate } from './auth.validation.js';
 import * as verification from './email-verification.service.js';
+import { z } from 'zod';
+import { httpError } from '../../shared/errors.js';
 
 export async function register(req, res) {
   const result = await service.register(validate('register', req.body));
@@ -13,6 +15,17 @@ export async function register(req, res) {
 
 export async function login(req, res) {
   const result = await service.login(validate('login', req.body));
+  await retirePreviousSession(req);
+  setSessionCookie(res, result.token);
+  res.json({ user: result.user });
+}
+
+const demoInput = z.object({ role: z.enum(['admin', 'customer']) }).strict();
+
+export async function loginDemo(req, res) {
+  const input = demoInput.safeParse(req.body);
+  if (!input.success) throw httpError(400, 'Choose the admin or customer demo account.');
+  const result = await service.loginDemo(input.data.role);
   await retirePreviousSession(req);
   setSessionCookie(res, result.token);
   res.json({ user: result.user });

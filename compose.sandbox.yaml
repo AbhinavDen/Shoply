@@ -1,0 +1,72 @@
+name: shoply-sandbox
+
+services:
+  backend:
+    image: ghcr.io/${GHCR_OWNER}/shoply-backend:${SHOPLY_IMAGE_TAG:?Set the Shoply release tag}
+    environment:
+      NODE_ENV: production
+      PUBLIC_DEMO_ENABLED: "true"
+      HOST: 0.0.0.0
+      PORT: "3000"
+      TRUST_PROXY_HOPS: "1"
+      DB_POOL_MAX: "4"
+      NODE_OPTIONS: --max-old-space-size=192
+      APP_ORIGIN: ${SANDBOX_ORIGIN:?Set the sandbox HTTPS origin}
+      JWT_SECRET: ${SANDBOX_SESSION_SECRET:?Set a separate sandbox cookie secret}
+      POSTGRES_HOST: sandbox-db
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: shoply_sandbox
+      POSTGRES_USER: shoply_sandbox_app
+      POSTGRES_PASSWORD: ${SANDBOX_DB_PASSWORD:?Set a sandbox app database password}
+      BRAINTREE_MERCHANT_ID: ${BRAINTREE_MERCHANT_ID:-}
+      BRAINTREE_PUBLIC_KEY: ${BRAINTREE_PUBLIC_KEY:-}
+      BRAINTREE_PRIVATE_KEY: ${BRAINTREE_PRIVATE_KEY:-}
+      BRAINTREE_MERCHANT_ACCOUNT_ID: ${BRAINTREE_MERCHANT_ACCOUNT_ID:-}
+    init: true
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 64
+    mem_limit: 384m
+    cpus: 0.75
+    networks:
+      proxy:
+        aliases: [shoply-sandbox-backend]
+      sandbox:
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3000/api/health', {signal: AbortSignal.timeout(4000)}).then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  sandbox-db:
+    image: pgvector/pgvector:pg18@sha256:38681dc6eaf55308e2a4c6de392d131652dcfac70e1263e35cd9b5ea3fe39782
+    restart: unless-stopped
+    mem_limit: 384m
+    cpus: 0.75
+    environment:
+      POSTGRES_DB: shoply_sandbox
+      POSTGRES_PASSWORD: ${SANDBOX_DB_OWNER_PASSWORD:?Set a sandbox DB owner password}
+      SHOPLY_SANDBOX_DB_PASSWORD: ${SANDBOX_DB_PASSWORD:?Set a sandbox app database password}
+    volumes:
+      - sandbox_data:/var/lib/postgresql
+      - ./deploy/sandbox/init-db.sh:/docker-entrypoint-initdb.d/init-db.sh:ro
+    networks: [sandbox]
+    healthcheck:
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, postgres, -d, shoply_sandbox]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+volumes:
+  sandbox_data:
+
+networks:
+  sandbox:
+    internal: true
+  proxy:
+    external: true
+    name: proxy

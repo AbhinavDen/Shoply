@@ -5,3 +5,4 @@ export { RequireAdmin } from "./components/RequireAdmin";
 export { PasswordRecoveryForm } from './components/PasswordRecoveryForm';
 export { useEmailVerification } from './hooks/useAuth';
 export { EmailVerification } from './components/EmailVerification';
+export { DemoSignIn } from './components/DemoSignIn';

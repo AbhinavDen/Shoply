@@ -18,8 +18,8 @@ function seedId(key) {
 
 // Stable IDs protect existing seed products even if an admin changes a slug.
 // Existing products and children are untouched, including prices and stock.
-export async function seedProducts(database = pool) {
-  if (env.production || process.env.NODE_ENV === "production")
+export async function seedProducts(database = pool, { publicDemo = false } = {}) {
+  if ((env.production || process.env.NODE_ENV === "production") && !(publicDemo && env.publicDemo))
     throw new Error("Demo catalog seeding is disabled in production.");
   const photos = JSON.parse(
     await readFile(new URL("../seeds/photos.json", import.meta.url), "utf8"),

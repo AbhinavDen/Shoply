@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { getCurrentUser, submitAuth, endSession, updateProfile, requestPasswordReset, resetPassword, changePassword, resendVerification, verifyEmail, cancelEmailChange } from '../api/auth.api.js';
+import { getCurrentUser, getDemoAvailability, submitAuth, endSession, updateProfile, requestPasswordReset, resetPassword, changePassword, resendVerification, verifyEmail, cancelEmailChange } from '../api/auth.api.js';
 
 const userKey = ['auth', 'user'];
 
@@ -12,6 +12,10 @@ async function replaceUser(client, user) {
 
 export function useAuth() {
   return useQuery({ queryKey: userKey, queryFn: getCurrentUser, retry: false, staleTime: 30_000 });
+}
+
+export function useDemoAvailability() {
+  return useQuery({ queryKey: ['auth', 'demo'], queryFn: getDemoAvailability, retry: false, staleTime: 30_000 });
 }
 
 export function useUpdateProfile() {

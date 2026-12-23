@@ -8,6 +8,7 @@ import { emailQueue } from '../../shared/queues/email.queue.js';
 import { queueNotification } from '../../shared/notifications.js';
 import * as repository from './auth.repository.js';
 import { trySendVerification } from './email-verification.service.js';
+import { demoAccounts } from './demo-accounts.js';
 
 const key = new TextEncoder().encode(env.jwtSecret);
 const issuer = 'shoply-api';
@@ -54,6 +55,19 @@ export async function login(input) {
   const { session, token } = await newSession(user.id);
   const saved = await repository.insertSessionIfPasswordMatches(session, user.password_hash, user.email);
   if (!saved) throw httpError(401, 'Email or password is incorrect.');
+  return { user: publicUser(user), token };
+}
+
+export async function loginDemo(role) {
+  if (!env.publicDemo) throw httpError(404, 'Demo sign-in is unavailable.');
+  const account = demoAccounts[role];
+  const user = await repository.findById(account.id);
+  if (user?.role !== role || user.email !== account.email) {
+    throw httpError(503, 'This demo account is temporarily unavailable.');
+  }
+  const { session, token } = await newSession(user.id);
+  const saved = await repository.insertSessionIfPasswordMatches(session, user.password_hash, user.email);
+  if (!saved) throw httpError(503, 'This demo account is temporarily unavailable.');
   return { user: publicUser(user), token };
 }
 

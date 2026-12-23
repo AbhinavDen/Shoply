@@ -13,6 +13,10 @@ if (!process.env.JWT_SECRET || Buffer.byteLength(process.env.JWT_SECRET) < 32) {
 
 const appOrigin = new URL(process.env.APP_ORIGIN || 'http://localhost:5173').origin;
 const production = process.env.NODE_ENV === 'production';
+const publicDemo = process.env.PUBLIC_DEMO_ENABLED === 'true';
+if (publicDemo && process.env.POSTGRES_DB !== 'shoply_sandbox') {
+  throw new Error('Public demo access requires the dedicated shoply_sandbox database.');
+}
 const trustProxyHops = Number(process.env.TRUST_PROXY_HOPS || 0);
 if (!Number.isInteger(trustProxyHops) || trustProxyHops < 0 || trustProxyHops > 1) {
   throw new Error('TRUST_PROXY_HOPS must be 0 (direct) or 1 (one trusted reverse proxy).');
@@ -27,6 +31,7 @@ if (production && !appOrigin.startsWith('https://')) {
 
 export const env = {
   production,
+  publicDemo,
   host: process.env.HOST?.trim() || '127.0.0.1',
   trustProxyHops,
   appOrigin,

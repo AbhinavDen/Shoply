@@ -105,17 +105,24 @@ test('customer accounts never fetch dashboard information', async () => {
   expect(calls.some((url) => url.includes('/api/admin/'))).toBe(false);
 });
 
-test('visitors can change the demo period without a session or live API calls', async () => {
+test('one click opens the real dashboard as the sandbox administrator', async () => {
   window.history.replaceState({}, '', '/admin-demo');
+  const normalFetch = globalThis.fetch;
+  const submit = vi.fn();
+  vi.stubGlobal('fetch', vi.fn(async (url, options) => {
+    if (url === '/api/auth/demo' && options.method === 'GET') return response({ enabled: true });
+    if (url === '/api/auth/csrf') return response({ csrfToken: 'demo-csrf' });
+    if (url === '/api/auth/demo' && options.method === 'POST') {
+      submit(JSON.parse(options.body), options.headers['X-CSRF-Token']);
+      return response({ user: { id: 'staff', firstName: 'Sandbox', role: 'admin' } });
+    }
+    return normalFetch(url, options);
+  }));
   render(<App />);
 
-  expect(await screen.findByRole('heading', { name: 'Admin dashboard demo' })).toBeVisible();
-  const daily = within(screen.getByRole('table', { name: 'Daily order counts' }));
-  expect(daily.getAllByRole('rowheader')).toHaveLength(14);
-
-  await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Sample period' }), '7');
-
-  expect(daily.getAllByRole('rowheader')).toHaveLength(7);
-  expect(screen.getByRole('link', { name: 'Back to storefront' })).toHaveAttribute('href', '/');
-  expect(calls).toEqual([]);
+  await userEvent.click(await screen.findByRole('button', { name: 'Continue as admin' }));
+  expect(await screen.findByRole('region', { name: 'Store metrics' })).toBeVisible();
+  expect(window.location.pathname).toBe('/admin');
+  expect(submit).toHaveBeenCalledExactlyOnceWith({ role: 'admin' }, 'demo-csrf');
+  expect(screen.getByRole('link', { name: /Create product/ })).toHaveAttribute('href', '/admin/products/new');
 });

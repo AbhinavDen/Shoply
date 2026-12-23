@@ -2,9 +2,9 @@
 
 A full-stack e-commerce demo for a Swedish storefront. Browse a responsive catalog, follow an order from sandbox checkout through delivery, or explore the store operations dashboard.
 
-[**Open the storefront**](https://shoply-swe.duckdns.org/) · [**Try the admin demo**](https://shoply-swe.duckdns.org/admin-demo)
+[**Open the storefront**](https://shoply-swe.duckdns.org/) · [**Try as admin or customer**](https://sandbox.shoply-swe.duckdns.org/admin-demo)
 
-The storefront and read-only admin demo are open to visitors without an account. The admin demo uses synthetic data and lets you switch reporting periods and inspect order statuses. Account, cart, and checkout flows are available with a customer sign-in. Checkout uses Braintree Sandbox and test cards.
+Choose **Continue as admin** to edit products and inventory or manage orders. Choose **Continue as customer** to add items to your cart and try checkout. Both accounts sign in with one click. Changes are saved in a shared sandbox. Use sample information and Braintree test cards.
 
 [![Shoply storefront with category navigation, filters, and a product grid](docs/images/storefront.webp)](https://shoply-swe.duckdns.org/)
 
@@ -14,9 +14,9 @@ The storefront and read-only admin demo are open to visitors without an account.
 - **Checkout and orders** — Save delivery addresses, reserve stock when placing an order, submit sandbox payments, and view order history and shipment details.
 - **Store operations** — Manage catalog items, inventory, fulfillment, users, and reviews. The dashboard reports order activity, net payments, and stock alerts.
 
-| Product details | Admin dashboard demo |
+| Product details | Try Shoply |
 | --- | --- |
-| ![Product detail with gallery, price and purchase controls](docs/images/product-detail.webp) | ![Read-only admin dashboard with order volume and status charts](docs/images/admin-demo.webp) |
+| ![Product detail with gallery, price and purchase controls](docs/images/product-detail.webp) | ![Shoply demo sign-in with admin and customer choices](docs/images/admin-demo.webp) |
 
 ## How it’s built
 
@@ -42,7 +42,7 @@ npm run db:seed
 npm run dev
 ```
 
-Open [the storefront](http://localhost:5173), [the admin demo](http://localhost:5173/admin-demo), or [the API health check](http://localhost:3000/api/health). The development seed adds the sample catalog. For email workflows, configure SMTP and start the worker with `npm run worker:email --workspace backend`. For test checkout, configure the Braintree Sandbox settings in the same environment file.
+Open [the storefront](http://localhost:5173) or [the API health check](http://localhost:3000/api/health). The development seed adds the sample catalog. For email workflows, configure SMTP and start the worker with `npm run worker:email --workspace backend`. For test checkout, configure the Braintree Sandbox settings in the same environment file.
 
 ```bash
 npm run lint

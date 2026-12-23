@@ -162,6 +162,14 @@ Before database upgrades, save a restricted `pg_dump -Fc` archive outside the
 checkout and verify its archive index with `pg_restore --list`. The recovery
 backup is kept in `~/.local/state/shoply/backups/`. Never commit database dumps.
 
+## Public writable sandbox
+
+The demo at `sandbox.shoply-swe.duckdns.org` serves the same frontend build with its own API container, PostgreSQL volume and HTTPS origin. It uses a separate session secret. Demo visitors sign in as the sample administrator or customer and share the sandbox records. The API reserves the demo identities for sign-in and limits account-security actions on those identities. Sandbox checkout can use a Braintree Sandbox merchant, and the sandbox does not send emails.
+
+Copy [.env.sandbox.example](.env.sandbox.example) to `.env.sandbox` on the VPS and supply a separate session secret and database passwords. With that file present, the release workflow runs migrations and seeds the sample accounts and catalog before starting the sandbox API. The sample account passwords are generated inside the seed process and are never published.
+
+Enable the [sandbox Nginx virtual host](deploy/nginx/shoply-sandbox.conf.example) with a certificate for the sandbox hostname. Add an exact HTTPS location for `/admin-demo` to the main storefront virtual host and redirect it to the sandbox's `/admin-demo` route. Keep the existing Certbot webroot available for renewal and check both hostnames after reloading Nginx.
+
 ## Admin query indexes
 
 Migration `019_admin_query_indexes.sql` supports recent-order pagination, dashboard

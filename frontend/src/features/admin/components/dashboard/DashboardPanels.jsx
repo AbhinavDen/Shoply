@@ -5,10 +5,7 @@ import { counted, dashboardDate } from '../../utils/dashboard';
 import './dashboard.css';
 
 export function Metric({ label, value, detail, icon, to }) {
-  const content = <><div className="dashboard-metric-label"><span>{label}</span><Icon name={icon} /></div><strong>{value}</strong><span>{detail}</span></>;
-  return to
-    ? <Link className="dashboard-metric" to={to}>{content}</Link>
-    : <div className="dashboard-metric">{content}</div>;
+  return <Link className="dashboard-metric" to={to}><div className="dashboard-metric-label"><span>{label}</span><Icon name={icon} /></div><strong>{value}</strong><span>{detail}</span></Link>;
 }
 
 export function OrderActivity({ orders }) {

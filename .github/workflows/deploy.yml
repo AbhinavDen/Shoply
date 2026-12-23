@@ -108,6 +108,18 @@ jobs:
 
           docker compose -f compose.prod.yaml ps
 
+          if [[ -f .env.sandbox ]]; then
+            echo "Deploying the public sandbox..."
+            sandbox() { docker compose --env-file .env.sandbox -f compose.sandbox.yaml "$@"; }
+            sandbox pull backend
+            sandbox up -d --wait --wait-timeout 120 sandbox-db
+            sandbox run --rm --no-deps --interactive=false -T backend npm run migrate --workspace backend
+            sandbox run --rm --no-deps --interactive=false -T \
+              -v "$PWD/frontend/public/images:/app/frontend/public/images:ro" \
+              backend node backend/scripts/seed-public-demo.js
+            sandbox up -d --no-build --wait --wait-timeout 120
+          fi
+
           echo "Deployment successful: $SHOPLY_IMAGE_TAG"
 
           EOF

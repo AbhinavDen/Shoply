@@ -1,0 +1,44 @@
+# Use the existing central Nginx and its Certbot webroot.
+# Replace the example hostname and certificate paths before enabling this file.
+log_format shoply_sandbox_safe '$remote_addr $request_method $uri $server_protocol $status $body_bytes_sent';
+
+server {
+    listen 80;
+    server_name sandbox.shoply.example.com;
+    location ^~ /.well-known/acme-challenge/ { root /var/www/certbot; }
+    location / { return 301 https://$host$request_uri; }
+}
+
+server {
+    listen 443 ssl;
+    server_name sandbox.shoply.example.com;
+    ssl_certificate /etc/letsencrypt/live/sandbox.shoply.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/sandbox.shoply.example.com/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    server_tokens off;
+    access_log /dev/stdout shoply_sandbox_safe;
+
+    resolver 127.0.0.11 valid=10s ipv6=off;
+    set $shoply_frontend shoply-frontend:8080;
+    set $shoply_sandbox_backend shoply-sandbox-backend:3000;
+    client_max_body_size 1m;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-Host $host;
+    add_header X-Content-Type-Options nosniff always;
+    add_header X-Frame-Options SAMEORIGIN always;
+    add_header Referrer-Policy strict-origin-when-cross-origin always;
+
+    location ~ ^/api(/|$) {
+        proxy_cache off;
+        proxy_pass http://$shoply_sandbox_backend$request_uri;
+    }
+
+    location / {
+        proxy_pass http://$shoply_frontend$request_uri;
+    }
+}

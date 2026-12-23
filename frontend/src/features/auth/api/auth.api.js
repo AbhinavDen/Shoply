@@ -11,6 +11,7 @@ export async function getCurrentUser({ signal }) {
 }
 
 export const submitAuth = (mode, body) => apiClient(`/auth/${mode}`, { method: 'POST', body });
+export const getDemoAvailability = ({ signal }) => apiClient('/auth/demo', { signal });
 export const endSession = (everywhere) => apiClient(everywhere ? '/auth/logout-all' : '/auth/logout', { method: 'POST' });
 export const updateProfile = (body) => apiClient('/auth/me', { method: 'PATCH', body });
 export const requestPasswordReset = (body) => apiClient('/auth/forgot-password', { method: 'POST', body });

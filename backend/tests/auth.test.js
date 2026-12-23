@@ -8,6 +8,7 @@ import cookieParser from 'cookie-parser';
 import { SignJWT } from 'jose';
 import { env } from '../config/env.js';
 import { validate } from '../modules/auth/auth.validation.js';
+import { demoAccounts } from '../modules/auth/demo-accounts.js';
 
 test('Swedish number validation and normalization', () => {
   const data = { firstName: 'Åsa', lastName: 'Öberg', email: ' ASA@example.com ', password: 'a long secure passphrase' };
@@ -47,6 +48,45 @@ test('authentication against an isolated PostgreSQL schema', async (t) => {
   }
   let id;
   let phoneCookie;
+
+  await t.test('one-click sandbox accounts use real sessions and cannot alter shared sign-in identities', async () => {
+    const visitor = request.agent(app);
+    await visitor.get('/api/auth/demo').expect(200, { enabled: false });
+    assert.equal((await post(visitor, 'demo', { role: 'admin' })).status, 404);
+    for (const [role, account] of Object.entries(demoAccounts)) {
+      await pool.query(
+        'INSERT INTO users (id, first_name, last_name, email, phone_number, role, password_hash) VALUES ($1, $2, $3, $4, $5, $6, $7)',
+        [account.id, account.firstName, account.lastName, account.email, '+46700000000', role, 'test-only'],
+      );
+    }
+
+    env.publicDemo = true;
+    try {
+      await visitor.get('/api/auth/demo').expect(200, { enabled: true });
+      await visitor.post('/api/auth/demo').send({ role: 'admin' }).expect(403);
+      assert.equal((await post(visitor, 'demo', { role: 'admin', email: signup.email })).status, 400);
+      const customer = await post(visitor, 'demo', { role: 'customer' });
+      assert.equal(customer.status, 200);
+      assert.equal(customer.body.user.id, demoAccounts.customer.id);
+      await visitor.get('/api/admin/dashboard').expect(403);
+
+      const adminDemo = await post(visitor, 'demo', { role: 'admin' });
+      assert.equal(adminDemo.status, 200);
+      assert.equal(adminDemo.body.user.email, demoAccounts.admin.email);
+      await visitor.get('/api/admin/dashboard').expect(200);
+      assert.equal((await pool.query('SELECT 1 FROM sessions WHERE user_id = $1', [demoAccounts.customer.id])).rowCount, 0);
+
+      assert.equal((await post(visitor, 'logout-all')).status, 403);
+      const csrf = await visitor.get('/api/auth/csrf');
+      await visitor.patch(`/api/admin/users/${demoAccounts.customer.id}/role`)
+        .set('Origin', env.appOrigin).set('X-CSRF-Token', csrf.body.csrfToken)
+        .send({ role: 'admin', expectedRole: 'customer' }).expect(403);
+      assert.equal((await post(visitor, 'logout')).status, 204);
+    } finally {
+      env.publicDemo = false;
+      await pool.query('DELETE FROM users WHERE id = ANY($1::uuid[])', [Object.values(demoAccounts).map((account) => account.id)]);
+    }
+  });
 
   await t.test('CSRF, origin, content type and request size', async () => {
     await phone.post('/api/auth/register').send(signup).expect(403);
