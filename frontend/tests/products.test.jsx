@@ -172,7 +172,7 @@ test("visitors browse API products and inspect size-specific prices and availabi
   await user.selectOptions(screen.getByLabelText("Size"), "eu43");
   expect(screen.getByText("459,00 kr")).toBeVisible();
   expect(within(screen.getByRole('region', { name: card.name })).getByRole("status")).toHaveTextContent("Out of stock");
-  expect(screen.getByText(/Purchasing isn’t available yet/)).toBeVisible();
+  expect(screen.getByText(/You can place a test order using sandbox checkout/)).toBeVisible();
 });
 
 test("scrolling appends products; search, category and sorting reset the catalog", async () => {

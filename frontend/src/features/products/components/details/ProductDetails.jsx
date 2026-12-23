@@ -48,9 +48,9 @@ function ProductInformation({ product }) {
         { title: 'Details', content: <><p className="product-sku">SKU: {selected?.sku || 'Choose a variant'}</p>
           {Object.keys(product.specifications).length > 0 ? <dl className="specification-list">{Object.entries(product.specifications).map(([name, value]) => <div key={name}>
             <dt>{name}</dt><dd>{typeof value === 'object' ? JSON.stringify(value) : String(value)}</dd></div>)}</dl> : <p>Select the available options above to find your variant.</p>}</> },
-        { title: 'Shipping & returns', content: <p>This demo does not accept orders yet. Delivery estimates, shipping costs and return terms will be shown before any future purchase. No delivery or returns service is currently offered.</p> },
+        { title: 'Shipping & returns', content: <p>Sandbox orders demonstrate checkout and fulfillment. No products are shipped, and no returns are processed.</p> },
       ]} />
-      <aside className="demo-note"><strong>Explore the demo catalog</strong><p>These are sample products and prices. Purchasing isn’t available yet.</p></aside>
+      <aside className="demo-note"><strong>Explore the demo catalog</strong><p>These are sample products and prices. You can place a test order using sandbox checkout.</p></aside>
     </section>
     <ProductReviews product={product} />
     <RelatedProducts product={product} />
